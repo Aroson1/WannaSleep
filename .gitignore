@@ -1,0 +1,21 @@
+# Standard go ignore file
+bin/
+obj/
+*.exe
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+vendor/
+# Dependency directories (remove the comment below to include it)
+# vendor/
+# Go workspace file
+go.work
+go.work.sum
+# IDE/editor specific files
+.vscode/
+.idea/
+*.iml
+# .sum
+go.sum

@@ -1,0 +1,169 @@
+{
+  "classes": [
+    {
+      "day": "Monday",
+      "time": "10:00",
+      "subject": "CSE312 DKJ",
+      "link": "",
+      "is_enabled": true
+    },
+    {
+      "day": "Monday",
+      "time": "11:05",
+      "subject": "IEG311 Quantum",
+      "link": "",
+      "is_enabled": true
+    },
+    {
+      "day": "Monday",
+      "time": "12:05",
+      "subject": "CSE311 GTV",
+      "link": "",
+      "is_enabled": true
+    },
+    {
+      "day": "Monday",
+      "time": "14:00",
+      "subject": "IEG311 Quantum",
+      "link": "",
+      "is_enabled": true
+    },
+    {
+      "day": "Monday",
+      "time": "15:00",
+      "subject": "CSS311 LAB Set III JPM (2 hrs)",
+      "link": "",
+      "is_enabled": true
+    },
+    {
+      "day": "Tuesday",
+      "time": "09:00",
+      "subject": "CSS311 JPM",
+      "link": "",
+      "is_enabled": true
+    },
+    {
+      "day": "Tuesday",
+      "time": "10:00",
+      "subject": "IHS313 MCD",
+      "link": "",
+      "is_enabled": true
+    },
+    {
+      "day": "Tuesday",
+      "time": "11:05",
+      "subject": "IHS311 PRS",
+      "link": "",
+      "is_enabled": true
+    },
+    {
+      "day": "Wednesday",
+      "time": "09:00",
+      "subject": "CSE311 LAB GTV (2 hrs)",
+      "link": "",
+      "is_enabled": true
+    },
+    {
+      "day": "Wednesday",
+      "time": "11:05",
+      "subject": "IHS312 RGT",
+      "link": "",
+      "is_enabled": true
+    },
+    {
+      "day": "Wednesday",
+      "time": "12:05",
+      "subject": "IEG311 Quantum",
+      "link": "",
+      "is_enabled": true
+    },
+    {
+      "day": "Wednesday",
+      "time": "14:00",
+      "subject": "IMA311 SKA",
+      "link": "",
+      "is_enabled": true
+    },
+    {
+      "day": "Wednesday",
+      "time": "16:00",
+      "subject": "CSE312 DKJ",
+      "link": "",
+      "is_enabled": true
+    },
+    {
+      "day": "Thursday",
+      "time": "09:00",
+      "subject": "CSE312",
+      "link": "",
+      "is_enabled": true
+    },
+    {
+      "day": "Thursday",
+      "time": "10:00",
+      "subject": "CSE311 GTV",
+      "link": "",
+      "is_enabled": true
+    },
+    {
+      "day": "Thursday",
+      "time": "11:05",
+      "subject": "IEG311 LAB Quantum (2 hrs)",
+      "link": "",
+      "is_enabled": true
+    },
+    {
+      "day": "Thursday",
+      "time": "14:00",
+      "subject": "CSE311 GTV",
+      "link": "",
+      "is_enabled": true
+    },
+    {
+      "day": "Thursday",
+      "time": "15:00",
+      "subject": "CSS311 JPM",
+      "link": "",
+      "is_enabled": true
+    },
+    {
+      "day": "Thursday",
+      "time": "16:00",
+      "subject": "IMA311 SKA",
+      "link": "",
+      "is_enabled": true
+    },
+    {
+      "day": "Friday",
+      "time": "09:00",
+      "subject": "CSS311 JPM",
+      "link": "",
+      "is_enabled": true
+    },
+    {
+      "day": "Friday",
+      "time": "10:00",
+      "subject": "CSE312 LAB DKJ (2 hrs)",
+      "link": "",
+      "is_enabled": true
+    },
+    {
+      "day": "Friday",
+      "time": "12:05",
+      "subject": "IMA311 SKA",
+      "link": "",
+      "is_enabled": true
+    }
+  ],
+  "default_link": "https://us06web.zoom.us/w/83877589701?tk=wLcx-h-3KbWI6uUy_IGyHYKKiT4EEgDdQLzQDaCDQJA.DQkAAAATh35yxRZvZnItelNqSlNKU1BaQ2thZVpWOTlnAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&pwd=MwNhhQOyXv9XQbLWeZSmKt1G1udN30.1",
+  "quantum_link": "https://us06web.zoom.us/w/82249110479?tk=3Gn94kaSxacbJr6tZDPVp8RBpaB_yrg1zZGx51_aE28.DQkAAAATJm3TzxZmSDNyVGhxTVRRRzlVZlVmUnBzdkdRAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&pwd=GSPvCP7g3QH7yd6LcMnkduh55dmNNb.1",
+  "zoom_api": {
+    "enabled": false,
+    "client_id": "",
+    "client_secret": "",
+    "account_id": "",
+    "user_id": "",
+    "access_token": "",
+    "token_expiry": ""
+  }
+}
