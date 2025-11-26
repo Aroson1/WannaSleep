@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"log"
 	"os/exec"
 	"runtime"
 	"strings"
@@ -17,6 +18,48 @@ import (
 	"zoom-scheduler/internal/mongodb"
 	"zoom-scheduler/internal/scheduler"
 )
+
+// MongoDBAdapter adapts MongoDB client to scheduler interface
+type MongoDBAdapter struct {
+	client *mongodb.Client
+}
+
+// GetPendingRequests adapts MongoDB requests to scheduler interface
+func (m *MongoDBAdapter) GetPendingRequests() ([]scheduler.RequestQueue, error) {
+	log.Printf("MongoDBAdapter: Fetching pending requests from MongoDB...")
+	mongoRequests, err := m.client.GetPendingRequests()
+	if err != nil {
+		log.Printf("MongoDBAdapter: Error fetching requests: %v", err)
+		return nil, err
+	}
+
+	log.Printf("MongoDBAdapter: Found %d MongoDB requests", len(mongoRequests))
+
+	// Convert from MongoDB RequestQueue to scheduler RequestQueue
+	result := make([]scheduler.RequestQueue, len(mongoRequests))
+	for i, req := range mongoRequests {
+		log.Printf("MongoDBAdapter: Converting request %d: ID=%s, Type=%s, Status=%s", i, req.ID, req.RequestType, req.Status)
+		result[i] = scheduler.RequestQueue{
+			ID:          req.ID,
+			RequestType: req.RequestType,
+			Status:      req.Status,
+			CreatedAt:   req.CreatedAt,
+		}
+	}
+
+	log.Printf("MongoDBAdapter: Returning %d converted requests", len(result))
+	return result, nil
+}
+
+// UpdateRequestStatus passes through to MongoDB client
+func (m *MongoDBAdapter) UpdateRequestStatus(requestID, status, errorMsg string) error {
+	return m.client.UpdateRequestStatus(requestID, status, errorMsg)
+}
+
+// RemoveCompletedRequest passes through to MongoDB client
+func (m *MongoDBAdapter) RemoveCompletedRequest(requestID string) error {
+	return m.client.RemoveCompletedRequest(requestID)
+}
 
 // Application represents the main UI application
 type Application struct {
@@ -66,8 +109,9 @@ func NewApplicationWithMongoDB(mongoClient *mongodb.Client) *Application {
 	// Create status channel
 	statusChan := make(chan string, 10)
 
-	// Create schedule manager
-	manager := scheduler.NewManager(cfg, statusChan)
+	// Create schedule manager with MongoDB support
+	mongoAdapter := &MongoDBAdapter{client: mongoClient}
+	manager := scheduler.NewManagerWithMongoDB(cfg, statusChan, mongoAdapter)
 
 	// Create the main window
 	mainWindow := myApp.NewWindow("Zooom Class Scheduler")
@@ -121,16 +165,6 @@ func (a *Application) setupUI() {
 		a.scheduler.Stop()
 	})
 
-	configBtn := widget.NewButton("Edit Config", func() {
-		a.openConfigFile()
-	})
-
-	refreshBtn := widget.NewButton("Reload Config", func() {
-		cfg := config.LoadConfig()
-		a.scheduler.UpdateConfig(cfg)
-		a.statusChan <- "Configuration reloaded"
-	})
-
 	joinCurrentBtn := widget.NewButton("Join Current Class", func() {
 		a.scheduler.JoinCurrentClass()
 	})
@@ -173,9 +207,6 @@ func (a *Application) setupUI() {
 		widget.NewSeparator(),
 		startBtn,
 		stopBtn,
-		widget.NewSeparator(),
-		configBtn,
-		refreshBtn,
 	)
 
 	a.mainWindow.SetContent(content)

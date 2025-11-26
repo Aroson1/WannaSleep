@@ -113,6 +113,29 @@ export default function Timetable({ onConfigOpen }: TimetableProps) {
     }
   };
 
+  const addRequestToQueue = async (requestType: string) => {
+    try {
+      const response = await fetch('/api/request-queue', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ requestType }),
+      });
+
+      if (response.ok) {
+        const result = await response.json();
+        console.log(`Request "${requestType}" added to queue:`, result);
+        // You could add a toast notification here
+        alert(`✅ Request "${requestType.replace('_', ' ')}" added to queue successfully!`);
+      } else {
+        console.error('Failed to add request to queue');
+        alert('❌ Failed to add request to queue');
+      }
+    } catch (error) {
+      console.error('Error adding request to queue:', error);
+      alert('❌ Error adding request to queue');
+    }
+  };
+
   const handleEditClass = (day: DayOfWeek, time: TimeSlot) => {
     const existingClass = classes.find(cls => cls.day === day && cls.time === time);
     
@@ -144,7 +167,7 @@ export default function Timetable({ onConfigOpen }: TimetableProps) {
   }
 
   return (
-    <div className="p-4 md:p-6 max-w-7xl mx-auto">
+    <div>
       {/* Header */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between mb-6 gap-4">
         <div>
@@ -154,10 +177,20 @@ export default function Timetable({ onConfigOpen }: TimetableProps) {
           </h1>
           <p className="text-gray-600 mt-1">Manage your weekly class schedule (8 AM - 6 PM, Weekdays only)</p>
         </div>
-        <Button onClick={() => onConfigOpen()} variant="outline" className="flex items-center gap-2">
-          <Settings className="w-4 h-4" />
-          Zoom Settings
-        </Button>
+        <div className="flex gap-2 flex-wrap">
+          <Button onClick={() => addRequestToQueue('close_zoom_windows')} variant="destructive" className="flex items-center gap-2">
+            <X className="w-4 h-4" />
+            Queue: Close Zoom
+          </Button>
+          <Button onClick={() => addRequestToQueue('join_current_class')} variant="default" className="flex items-center gap-2">
+            <ExternalLink className="w-4 h-4" />
+            Queue: Join Current Class
+          </Button>
+          <Button onClick={() => onConfigOpen()} variant="outline" className="flex items-center gap-2">
+            <Settings className="w-4 h-4" />
+            Zoom Settings
+          </Button>
+        </div>
       </div>
 
       {/* Mobile View - Card Layout */}

@@ -48,6 +48,16 @@ type ZoomConfig struct {
 	UpdatedAt    time.Time              `bson:"updatedAt,omitempty" json:"updatedAt,omitempty"`
 }
 
+// RequestQueue represents a queued request in MongoDB
+type RequestQueue struct {
+	ID          string    `bson:"_id,omitempty" json:"_id,omitempty"`
+	RequestType string    `bson:"requestType" json:"requestType"` // "close_zoom_windows" or "join_current_class"
+	Status      string    `bson:"status" json:"status"`           // "pending", "processing", "completed", "failed"
+	CreatedAt   time.Time `bson:"createdAt" json:"createdAt"`
+	ProcessedAt time.Time `bson:"processedAt,omitempty" json:"processedAt,omitempty"`
+	ErrorMsg    string    `bson:"errorMsg,omitempty" json:"errorMsg,omitempty"`
+}
+
 // NewClient creates a new MongoDB client
 func NewClient() (*Client, error) {
 	mongoURI := os.Getenv("MONGODB_URI")
@@ -329,6 +339,82 @@ func (c *Client) SetupZoomConfig(clientID, clientSecret, accountID string) error
 			return fmt.Errorf("failed to insert zoom config: %w", err)
 		}
 		log.Println("Created new Zoom configuration in MongoDB")
+	}
+
+	return nil
+}
+
+// AddRequestToQueue adds a new request to the queue
+func (c *Client) AddRequestToQueue(requestType string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	request := RequestQueue{
+		RequestType: requestType,
+		Status:      "pending",
+		CreatedAt:   time.Now(),
+	}
+
+	_, err := c.db.Collection("request_queue").InsertOne(ctx, request)
+	if err != nil {
+		return fmt.Errorf("failed to add request to queue: %w", err)
+	}
+
+	log.Printf("Added request to queue: %s", requestType)
+	return nil
+}
+
+// GetPendingRequests retrieves all pending requests from the queue
+func (c *Client) GetPendingRequests() ([]RequestQueue, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	cursor, err := c.db.Collection("request_queue").Find(ctx, bson.M{"status": "pending"})
+	if err != nil {
+		return nil, fmt.Errorf("failed to find pending requests: %w", err)
+	}
+	defer cursor.Close(ctx)
+
+	var requests []RequestQueue
+	if err = cursor.All(ctx, &requests); err != nil {
+		return nil, fmt.Errorf("failed to decode pending requests: %w", err)
+	}
+
+	return requests, nil
+}
+
+// UpdateRequestStatus updates the status of a request in the queue
+func (c *Client) UpdateRequestStatus(requestID, status string, errorMsg string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	update := bson.M{
+		"$set": bson.M{
+			"status":      status,
+			"processedAt": time.Now(),
+		},
+	}
+
+	if errorMsg != "" {
+		update["$set"].(bson.M)["errorMsg"] = errorMsg
+	}
+
+	_, err := c.db.Collection("request_queue").UpdateOne(ctx, bson.M{"_id": requestID}, update)
+	if err != nil {
+		return fmt.Errorf("failed to update request status: %w", err)
+	}
+
+	return nil
+}
+
+// RemoveCompletedRequest removes a completed request from the queue
+func (c *Client) RemoveCompletedRequest(requestID string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	_, err := c.db.Collection("request_queue").DeleteOne(ctx, bson.M{"_id": requestID})
+	if err != nil {
+		return fmt.Errorf("failed to remove completed request: %w", err)
 	}
 
 	return nil
