@@ -19,3 +19,4 @@ go.work.sum
 *.iml
 # .sum
 go.sum
+/build/

@@ -3,13 +3,13 @@ package scheduler
 import (
 	"context"
 	"fmt"
-	"log"
 	"os/exec"
 	"runtime"
 	"strings"
 	"time"
 
 	"zoom-scheduler/internal/config"
+	"zoom-scheduler/internal/logger"
 	"zoom-scheduler/internal/zoom"
 )
 
@@ -52,9 +52,9 @@ func NewManager(cfg config.Config, statusChan chan string) *Manager {
 
 		// Initialize OAuth tokens
 		if err := zoomClient.GetAccessToken(); err != nil {
-			log.Printf("Failed to get Zoom OAuth token: %v", err)
+			logger.Verbose("Failed to get Zoom OAuth token: %v", err)
 		} else {
-			log.Println("Zoom OAuth client initialized successfully")
+			logger.Verbose("Zoom OAuth client initialized successfully")
 		}
 	}
 
@@ -74,27 +74,26 @@ func NewManagerWithMongoDB(cfg config.Config, statusChan chan string, mongoClien
 
 // Start begins the scheduling process
 func (sm *Manager) Start() {
-	log.Printf("Starting scheduler with mongoClient nil: %v", sm.mongoClient == nil)
+	logger.Verbose("Starting scheduler with mongoClient nil: %v", sm.mongoClient == nil)
 	sm.ctx, sm.cancel = context.WithCancel(context.Background())
 	sm.ticker = time.NewTicker(30 * time.Second) // Check every 30 seconds
 
 	go func() {
-		log.Printf("Scheduler goroutine started - will check every 30 seconds")
+		logger.Verbose("Scheduler goroutine started - will check every 30 seconds")
 		for {
 			select {
 			case <-sm.ctx.Done():
-				log.Printf("Scheduler context done - stopping")
+				logger.Verbose("Scheduler context done - stopping")
 				return
 			case <-sm.ticker.C:
-				log.Printf("Scheduler tick - checking schedule and request queue")
+				logger.Verbose("Scheduler tick - checking schedule and request queue")
 				sm.checkSchedule()
 				sm.processRequestQueue()
 			}
 		}
 	}()
 
-	sm.statusChan <- "Scheduler started"
-	log.Printf("Scheduler start method completed")
+	logger.Verbose("Scheduler start method completed")
 }
 
 // Stop halts the scheduling process
@@ -123,7 +122,7 @@ func (sm *Manager) UpdateConfig(cfg config.Config) {
 
 		// Initialize OAuth tokens
 		if err := sm.zoomClient.GetAccessToken(); err != nil {
-			log.Printf("Failed to get Zoom OAuth token: %v", err)
+			logger.Verbose("Failed to get Zoom OAuth token: %v", err)
 		}
 	} else {
 		sm.zoomClient = nil
@@ -166,69 +165,91 @@ func (sm *Manager) checkSchedule() {
 	}
 }
 
-// handleClassTime handles class scheduling with smart meeting detection
+// handleClassTime handles class scheduling with smart meeting detection and enhanced logging
 func (sm *Manager) handleClassTime(class config.ClassSchedule) {
+	logger.Verbose("[!] Class time triggered: %s at %s", class.Subject, class.Time)
+
 	// If Zoom API is not enabled, use the old behavior
 	if !sm.config.ZoomAPI.Enabled || sm.zoomClient == nil {
-		sm.openClassLink(class)
-		sm.statusChan <- fmt.Sprintf("Opened: %s", class.Subject)
+		logger.Verbose("[!] Zoom API disabled or not available, opening class immediately")
+		sm.openClassLinkWithLogging(class, "immediate - no API")
 		return
 	}
 
 	// Check if currently in a meeting using Zoom API
-	sm.statusChan <- fmt.Sprintf("Checking meeting status for %s...", class.Subject)
-	log.Printf("Class time for %s - checking if currently in a meeting", class.Subject)
+	logger.Verbose("[-] Checking meeting status before joining %s...", class.Subject)
+	sm.statusChan <- fmt.Sprintf("[-] Checking meeting status for %s...", class.Subject)
 
-	inMeeting, err := sm.checkIfInMeeting()
+	inMeeting, err := sm.checkIfInMeetingWithLogging()
 	if err != nil {
-		log.Printf("Error checking meeting status: %v", err)
-		sm.statusChan <- fmt.Sprintf("Error checking meeting status: %v", err)
+		logger.Verbose("[x] Error checking meeting status for %s: %v", class.Subject, err)
+		sm.statusChan <- fmt.Sprintf("[x] API error for %s: %v", class.Subject, err)
 		// Fallback to old behavior if API fails
-		sm.openClassLink(class)
-		sm.statusChan <- fmt.Sprintf("Opened: %s (API check failed)", class.Subject)
+		logger.Verbose("[!] Falling back to immediate join due to API error")
+		sm.openClassLinkWithLogging(class, "immediate - API failed")
 		return
 	}
 
 	if !inMeeting {
 		// Not in a meeting, join the new class immediately
-		sm.openClassLink(class)
-		sm.statusChan <- fmt.Sprintf("Opened: %s", class.Subject)
-		log.Printf("Not in meeting, joined %s immediately", class.Subject)
+		logger.Verbose("[+] User is free, joining %s immediately", class.Subject)
+		sm.openClassLinkWithLogging(class, "immediate - user free")
 	} else {
-		// Currently in a meeting, wait and retry
-		sm.statusChan <- fmt.Sprintf("Currently in meeting, will retry %s in 2 minutes", class.Subject)
-		log.Printf("Currently in meeting, delaying %s for 2 minutes", class.Subject)
+		// Currently in a meeting, start delayed join process
+		logger.Verbose("[>] User is in a meeting, starting delayed join process for %s", class.Subject)
+		sm.statusChan <- fmt.Sprintf("[>] In meeting, will monitor and retry %s every 2min", class.Subject)
 
 		go sm.delayedClassJoin(class, 2*time.Minute)
 	}
 }
 
-// delayedClassJoin waits for the specified duration and then tries to join the class
-func (sm *Manager) delayedClassJoin(class config.ClassSchedule, delay time.Duration) {
-	time.Sleep(delay)
+// delayedClassJoin continuously waits and checks if user is still in meeting, then joins when free
+func (sm *Manager) delayedClassJoin(class config.ClassSchedule, initialDelay time.Duration) {
+	logger.Verbose("[-] Starting delayed join process for %s with %v initial delay", class.Subject, initialDelay)
 
-	// Check again if still in a meeting
-	inMeeting, err := sm.checkIfInMeeting()
-	if err != nil {
-		log.Printf("Error checking meeting status after delay: %v", err)
-		sm.statusChan <- fmt.Sprintf("Error during delayed check: %v", err)
-		// Join anyway if API fails
-		sm.openClassLink(class)
-		sm.statusChan <- fmt.Sprintf("Opened: %s (delayed, API check failed)", class.Subject)
-		return
-	}
+	// Wait for initial delay
+	time.Sleep(initialDelay)
 
-	if !inMeeting {
-		// No longer in meeting, join the new class
-		sm.openClassLink(class)
-		sm.statusChan <- fmt.Sprintf("Opened: %s (delayed)", class.Subject)
-		log.Printf("Meeting ended, joined %s after delay", class.Subject)
-	} else {
-		// Still in meeting, but join anyway (class is important)
-		sm.statusChan <- fmt.Sprintf("Still in meeting, but joining %s anyway", class.Subject)
-		log.Printf("Still in meeting after delay, but joining %s anyway", class.Subject)
-		sm.openClassLink(class)
-		sm.statusChan <- fmt.Sprintf("Opened: %s (forced after delay)", class.Subject)
+	attemptCount := 1
+	maxAttempts := 15 // Maximum 30 minutes of waiting (15 attempts * 2 minutes)
+
+	for attemptCount <= maxAttempts {
+		logger.Verbose("[>] Delayed join attempt #%d for %s", attemptCount, class.Subject)
+
+		// Check if still in a meeting
+		inMeeting, err := sm.checkIfInMeetingWithLogging()
+		if err != nil {
+			logger.Verbose("[x] Error checking meeting status on attempt #%d: %v", attemptCount, err)
+			sm.statusChan <- fmt.Sprintf("[!] API error on attempt #%d for %s", attemptCount, class.Subject)
+
+			// If we can't check meeting status and it's been a while, join anyway
+			if attemptCount >= 5 {
+				logger.Verbose("[!] API errors persist, joining %s anyway after %d attempts", class.Subject, attemptCount)
+				sm.openClassLinkWithLogging(class, fmt.Sprintf("forced after %d attempts (API errors)", attemptCount))
+				return
+			}
+		} else if !inMeeting {
+			// No longer in meeting, join the new class
+			logger.Verbose("[+] User is now free from meeting, joining %s after %d attempts", class.Subject, attemptCount)
+			sm.openClassLinkWithLogging(class, fmt.Sprintf("delayed after %d attempts", attemptCount))
+			return
+		} else {
+			// Still in meeting, log and wait more
+			logger.Verbose("[.] Still in meeting on attempt #%d, will retry in 2 minutes for %s", attemptCount, class.Subject)
+			sm.statusChan <- fmt.Sprintf("[.] Still busy, retry #%d in 2min for %s", attemptCount, class.Subject)
+		}
+
+		// Check if we've reached max attempts
+		if attemptCount >= maxAttempts {
+			logger.Verbose("[t] Reached maximum waiting time for %s (%d attempts), joining anyway", class.Subject, attemptCount)
+			sm.openClassLinkWithLogging(class, fmt.Sprintf("forced after max attempts (%d)", attemptCount))
+			return
+		}
+
+		// Wait 2 minutes before next attempt
+		logger.Verbose("[t] Waiting 2 minutes before attempt #%d for %s", attemptCount+1, class.Subject)
+		time.Sleep(2 * time.Minute)
+		attemptCount++
 	}
 }
 
@@ -244,10 +265,65 @@ func (sm *Manager) checkIfInMeeting() (bool, error) {
 	}
 
 	if inMeeting {
-		log.Printf("Currently in a Zoom meeting")
+		logger.Verbose("Currently in a Zoom meeting")
 	}
 
 	return inMeeting, nil
+}
+
+// checkIfInMeetingWithLogging checks meeting status with enhanced logging
+func (sm *Manager) checkIfInMeetingWithLogging() (bool, error) {
+	if sm.zoomClient == nil {
+		logger.Verbose("[x] Zoom API: Client not initialized")
+		return false, fmt.Errorf("zoom client not initialized")
+	}
+
+	logger.Verbose("[-] Zoom API: Checking current meeting status...")
+
+	inMeeting, err := sm.zoomClient.IsUserInMeeting()
+	if err != nil {
+		logger.Verbose("[x] Zoom API: Failed to check meeting status: %v", err)
+		logger.Verbose("[!] Zoom API: Assuming user is not in a meeting due to API error")
+		// Instead of failing, assume user is not in meeting when API fails
+		return false, nil
+	}
+
+	if inMeeting {
+		logger.Verbose("[>] Zoom API: User is currently in a meeting")
+	} else {
+		logger.Verbose("[+] Zoom API: User is not in a meeting")
+	}
+
+	return inMeeting, nil
+}
+
+// openClassLinkWithLogging opens a class link with enhanced logging
+func (sm *Manager) openClassLinkWithLogging(class config.ClassSchedule, reason string) {
+	logger.Verbose("[>] Opening class: %s (%s)", class.Subject, reason)
+
+	link := class.Link
+	if link == "" {
+		// Use quantum link if subject contains "quantum" (case insensitive)
+		if strings.Contains(strings.ToLower(class.Subject), "quantum") {
+			link = sm.config.QuantumLink
+			logger.Verbose("[-] Using quantum link for %s: %s", class.Subject, link)
+		} else {
+			link = sm.config.DefaultLink
+			logger.Verbose("[-] Using default link for %s: %s", class.Subject, link)
+		}
+	} else {
+		logger.Verbose("[-] Using class-specific link for %s: %s", class.Subject, link)
+	}
+
+	if link == "" {
+		logger.Verbose("[x] No link configured for class: %s", class.Subject)
+		sm.statusChan <- fmt.Sprintf("[x] No link configured for %s", class.Subject)
+		return
+	}
+
+	openURL(link)
+	logger.Verbose("[+] Successfully opened class: %s at %s (%s)", class.Subject, class.Time, reason)
+	sm.statusChan <- fmt.Sprintf("[+] Opened: %s (%s)", class.Subject, reason)
 }
 
 // CheckCurrentClass returns the currently active class if any
@@ -294,10 +370,10 @@ func (sm *Manager) JoinCurrentClass() {
 	if currentClass != nil {
 		sm.openClassLink(*currentClass)
 		sm.statusChan <- fmt.Sprintf("Joined current class: %s", currentClass.Subject)
-		log.Printf("Automatically joined current class: %s (started at %s)", currentClass.Subject, currentClass.Time)
+		logger.Verbose("Automatically joined current class: %s (started at %s)", currentClass.Subject, currentClass.Time)
 	} else {
 		sm.statusChan <- "No current class in session"
-		log.Println("No current class found - scheduler will wait for next class")
+		logger.Verbose("No current class found - scheduler will wait for next class")
 	}
 }
 
@@ -314,12 +390,12 @@ func (sm *Manager) openClassLink(class config.ClassSchedule) {
 	}
 
 	if link == "" {
-		log.Printf("No link configured for class: %s", class.Subject)
+		logger.Verbose("No link configured for class: %s", class.Subject)
 		return
 	}
 
 	openURL(link)
-	log.Printf("Opened class: %s at %s", class.Subject, class.Time)
+	logger.Verbose("Opened class: %s at %s", class.Subject, class.Time)
 }
 
 // openURL opens a URL using the system's default handler
@@ -370,20 +446,56 @@ func (sm *Manager) ShowUpcomingClasses() {
 
 // CloseAllZoomWindows closes all running Zoom windows/processes
 func (sm *Manager) CloseAllZoomWindows() {
-	log.Println("Attempting to close all Zoom windows...")
+	logger.Verbose("Closing all Zoom windows...")
 	sm.statusChan <- "Closing all Zoom windows..."
 
-	switch runtime.GOOS {
-	case "windows":
-		sm.closeZoomWindows()
-	case "darwin":
-		sm.closeZoomWindowsMac()
-	default: // Linux and other Unix-like systems
-		sm.closeZoomWindowsLinux()
+	// Use the enhanced logging version for consistency
+	success := sm.CloseAllZoomWindowsWithLogging()
+	
+	if success {
+		sm.statusChan <- "All Zoom windows closed successfully"
+	} else {
+		sm.statusChan <- "Zoom window closure completed with warnings"
+	}
+}
+
+// CloseAllZoomWindowsWithLogging closes all running Zoom windows/processes with enhanced logging
+func (sm *Manager) CloseAllZoomWindowsWithLogging() bool {
+	logger.Verbose("[x] Initiating Zoom window closure process...")
+	sm.statusChan <- "[x] Closing all Zoom windows..."
+
+	// Check if in meeting before closing
+	if sm.config.ZoomAPI.Enabled && sm.zoomClient != nil {
+		if inMeeting, err := sm.checkIfInMeetingWithLogging(); err == nil && inMeeting {
+			logger.Verbose("[!] User is currently in a meeting - proceeding with forced closure")
+			sm.statusChan <- "[!] Forcing close (user in meeting)"
+		}
 	}
 
-	log.Println("Zoom window close commands executed")
-	sm.statusChan <- "Zoom window close commands completed"
+	logger.Verbose("[-] Operating System: %s", runtime.GOOS)
+
+	var success bool
+	switch runtime.GOOS {
+	case "windows":
+		logger.Verbose("[-] Executing Windows Zoom closure commands...")
+		success = sm.closeZoomWindowsWithLogging()
+	case "darwin":
+		logger.Verbose("[-] Executing macOS Zoom closure commands...")
+		success = sm.closeZoomWindowsMacWithLogging()
+	default: // Linux and other Unix-like systems
+		logger.Verbose("[-] Executing Linux Zoom closure commands...")
+		success = sm.closeZoomWindowsLinuxWithLogging()
+	}
+
+	if success {
+		logger.Verbose("[+] Zoom window closure process completed")
+		sm.statusChan <- "[+] Zoom closure completed"
+	} else {
+		logger.Verbose("[x] Zoom window closure process failed")
+		sm.statusChan <- "[x] Zoom closure failed"
+	}
+
+	return success
 }
 
 // closeZoomWindows closes Zoom on Windows
@@ -397,6 +509,33 @@ func (sm *Manager) closeZoomWindows() {
 	exec.Command("taskkill", "/F", "/IM", "firefox.exe", "/FI", "WINDOWTITLE eq Zoom*").Run()
 }
 
+// closeZoomWindowsWithLogging closes Zoom on Windows with logging
+func (sm *Manager) closeZoomWindowsWithLogging() bool {
+	success := true
+	logger.Verbose("[-] Terminating Zoom.exe processes...")
+	if err := exec.Command("taskkill", "/F", "/IM", "Zoom.exe").Run(); err != nil {
+		logger.Verbose("[!] Warning: Failed to kill Zoom.exe: %v", err)
+		success = false
+	} else {
+		logger.Verbose("[+] Zoom.exe terminated")
+	}
+
+	logger.Verbose("[-] Terminating ZoomLauncher.exe processes...")
+	if err := exec.Command("taskkill", "/F", "/IM", "ZoomLauncher.exe").Run(); err != nil {
+		logger.Verbose("[!] Warning: Failed to kill ZoomLauncher.exe: %v", err)
+		success = false
+	} else {
+		logger.Verbose("[+] ZoomLauncher.exe terminated")
+	}
+
+	logger.Verbose("[-] Closing browser-based Zoom sessions...")
+	exec.Command("taskkill", "/F", "/IM", "chrome.exe", "/FI", "WINDOWTITLE eq Zoom*").Run()
+	exec.Command("taskkill", "/F", "/IM", "firefox.exe", "/FI", "WINDOWTITLE eq Zoom*").Run()
+	logger.Verbose("[+] Browser Zoom sessions cleanup completed")
+	
+	return success
+}
+
 // closeZoomWindowsMac closes Zoom on macOS
 func (sm *Manager) closeZoomWindowsMac() {
 	// Close Zoom application
@@ -405,6 +544,36 @@ func (sm *Manager) closeZoomWindowsMac() {
 
 	// Close via AppleScript (graceful close)
 	exec.Command("osascript", "-e", "tell application \"zoom.us\" to quit").Run()
+}
+
+// closeZoomWindowsMacWithLogging closes Zoom on macOS with logging
+func (sm *Manager) closeZoomWindowsMacWithLogging() bool {
+	success := true
+	logger.Verbose("[-] Terminating zoom.us processes...")
+	if err := exec.Command("pkill", "-f", "zoom.us").Run(); err != nil {
+		logger.Verbose("[!] Warning: pkill zoom.us failed: %v", err)
+		success = false
+	} else {
+		logger.Verbose("[+] zoom.us processes terminated")
+	}
+
+	logger.Verbose("[-] Terminating ZoomLauncher processes...")
+	if err := exec.Command("pkill", "-f", "ZoomLauncher").Run(); err != nil {
+		logger.Verbose("[!] Warning: pkill ZoomLauncher failed: %v", err)
+		success = false
+	} else {
+		logger.Verbose("[+] ZoomLauncher processes terminated")
+	}
+
+	logger.Verbose("[-] Attempting graceful quit via AppleScript...")
+	if err := exec.Command("osascript", "-e", "tell application \"zoom.us\" to quit").Run(); err != nil {
+		logger.Verbose("[!] Warning: AppleScript quit failed: %v", err)
+		success = false
+	} else {
+		logger.Verbose("[+] Graceful quit via AppleScript completed")
+	}
+	
+	return success
 }
 
 // closeZoomWindowsLinux closes Zoom on Linux
@@ -424,11 +593,86 @@ func (sm *Manager) closeZoomWindowsLinux() {
 	exec.Command("wmctrl", "-c", "Zoom Meeting").Run()
 }
 
+// closeZoomWindowsLinuxWithLogging closes Zoom on Linux with logging - improved version
+func (sm *Manager) closeZoomWindowsLinuxWithLogging() bool {
+	logger.Verbose("[-] Starting comprehensive Zoom process termination...")
+	
+	// First, find all Zoom-related processes using pgrep for more accurate detection
+	zoomProcesses := []string{"zoom", "ZoomLauncher", "zoom_helper", "CptHost"}
+	foundAny := false
+	
+	for _, procName := range zoomProcesses {
+		// Check if process exists first
+		output, err := exec.Command("pgrep", "-f", procName).Output()
+		if err == nil && len(output) > 0 {
+			foundAny = true
+			pids := strings.TrimSpace(string(output))
+			logger.Verbose("[-] Found %s processes with PIDs: %s", procName, pids)
+			
+			// Kill each PID
+			for _, pid := range strings.Split(pids, "\n") {
+				pid = strings.TrimSpace(pid)
+				if pid != "" {
+					logger.Verbose("[-] Terminating PID %s (%s)...", pid, procName)
+					// Try SIGTERM first (graceful)
+					if err := exec.Command("kill", "-15", pid).Run(); err != nil {
+						logger.Verbose("[!] SIGTERM failed for PID %s, trying SIGKILL...", pid)
+						// If SIGTERM fails, use SIGKILL
+						if err := exec.Command("kill", "-9", pid).Run(); err != nil {
+							logger.Verbose("[x] Failed to kill PID %s: %v", pid, err)
+						} else {
+							logger.Verbose("[+] Force killed PID %s", pid)
+						}
+					} else {
+						logger.Verbose("[+] Terminated PID %s gracefully", pid)
+					}
+				}
+			}
+		}
+	}
+	
+	if !foundAny {
+		logger.Verbose("ℹ️ No Zoom processes found running")
+	}
+	
+	// Also try pkill as fallback
+	logger.Verbose("[-] Running pkill fallback...")
+	exec.Command("pkill", "-9", "-f", "[Zz]oom").Run()
+	
+	// Browser cleanup
+	logger.Verbose("[-] Closing browser-based Zoom sessions...")
+	exec.Command("pkill", "-f", "chrome.*zoom").Run()
+	exec.Command("pkill", "-f", "firefox.*zoom").Run()
+	logger.Verbose("[+] Browser Zoom cleanup completed")
+
+	// Window manager cleanup using wmctrl if available
+	logger.Verbose("[-] Attempting window manager cleanup...")
+	if _, err := exec.LookPath("wmctrl"); err == nil {
+		exec.Command("wmctrl", "-c", "Zoom").Run()
+		exec.Command("wmctrl", "-c", "Zoom Meeting").Run()
+		exec.Command("wmctrl", "-c", "zoom").Run()
+		logger.Verbose("[+] Window manager cleanup completed")
+	} else {
+		logger.Verbose("ℹ️ wmctrl not available, skipping window manager cleanup")
+	}
+	
+	// Verify closure by checking if any Zoom processes remain
+	time.Sleep(500 * time.Millisecond) // Brief wait for processes to terminate
+	output, _ := exec.Command("pgrep", "-f", "[Zz]oom").Output()
+	if len(output) > 0 {
+		logger.Verbose("[!] Some Zoom processes may still be running")
+		return false
+	}
+	
+	logger.Verbose("[+] All Zoom processes terminated successfully")
+	return true
+}
+
 // SetupZoomOAuth initializes Zoom OAuth and saves tokens
 func (sm *Manager) SetupZoomOAuth() error {
 	// Check if Zoom credentials are configured
 	if sm.config.ZoomAPI.ClientID == "" || sm.config.ZoomAPI.ClientSecret == "" || sm.config.ZoomAPI.AccountID == "" {
-		sm.statusChan <- "❌ Zoom credentials not configured"
+		sm.statusChan <- "[x] Zoom credentials not configured"
 		return fmt.Errorf("zoom credentials not configured - please add your Client ID, Client Secret, and Account ID")
 	}
 
@@ -441,60 +685,57 @@ func (sm *Manager) SetupZoomOAuth() error {
 
 	// Get OAuth token
 	if err := sm.zoomClient.GetAccessToken(); err != nil {
-		sm.statusChan <- fmt.Sprintf("❌ OAuth setup failed: %v", err)
+		sm.statusChan <- fmt.Sprintf("[x] OAuth setup failed: %v", err)
 		return fmt.Errorf("failed to get OAuth token: %w", err)
 	}
 
 	// Get user information
 	if err := sm.zoomClient.GetUserID(); err != nil {
-		sm.statusChan <- fmt.Sprintf("❌ Failed to get user info: %v", err)
+		sm.statusChan <- fmt.Sprintf("[x] Failed to get user info: %v", err)
 		return fmt.Errorf("failed to get user ID: %w", err)
 	}
 
 	// Save tokens (this would need MongoDB integration)
 	tokens := sm.zoomClient.SaveTokens()
-	log.Printf("OAuth tokens obtained: %+v", tokens)
+	logger.Verbose("OAuth tokens obtained: %+v", tokens)
 
-	sm.statusChan <- "✅ Zoom OAuth setup completed successfully!"
+	sm.statusChan <- "[+] Zoom OAuth setup completed successfully!"
 	return nil
 }
 
 // processRequestQueue processes pending requests from the queue
 func (sm *Manager) processRequestQueue() {
-	log.Printf("processRequestQueue called - mongoClient is nil: %v", sm.mongoClient == nil)
+	logger.Verbose("processRequestQueue called - mongoClient is nil: %v", sm.mongoClient == nil)
 
 	if sm.mongoClient == nil {
-		log.Printf("MongoDB client is nil - skipping request queue processing")
+		logger.Verbose("MongoDB client is nil - skipping request queue processing")
 		return // No MongoDB client available
 	}
 
-	log.Printf("Fetching pending requests from MongoDB...")
 	requests, err := sm.mongoClient.GetPendingRequests()
 	if err != nil {
-		log.Printf("Error fetching pending requests: %v", err)
+		logger.Verbose("Error fetching pending requests: %v", err)
 		return
 	}
-
-	log.Printf("Found %d pending requests", len(requests))
 
 	if len(requests) == 0 {
 		return // No pending requests
 	}
 
-	log.Printf("Processing %d pending requests", len(requests))
+	logger.Verbose("Processing %d pending requests", len(requests))
 
 	for _, request := range requests {
 		sm.executeRequest(request)
 	}
 }
 
-// executeRequest executes a specific request from the queue
+// executeRequest executes a specific request from the queue with enhanced logging
 func (sm *Manager) executeRequest(request RequestQueue) {
-	log.Printf("Executing request: %s (ID: %s)", request.RequestType, request.ID)
+	logger.Verbose("[>] Executing queued request: %s (ID: %s)", request.RequestType, request.ID)
 
 	// Mark as processing
 	if err := sm.mongoClient.UpdateRequestStatus(request.ID, "processing", ""); err != nil {
-		log.Printf("Failed to update request status to processing: %v", err)
+		logger.Verbose("[x] Failed to update request status to processing: %v", err)
 		return
 	}
 
@@ -503,41 +744,66 @@ func (sm *Manager) executeRequest(request RequestQueue) {
 
 	switch request.RequestType {
 	case "close_zoom_windows":
-		sm.CloseAllZoomWindows()
-		success = true
-		sm.statusChan <- "✅ Executed request: Close All Zoom Windows"
+		logger.Verbose("[x] Executing: Close All Zoom Windows")
+		success = sm.CloseAllZoomWindowsWithLogging()
+		if success {
+			sm.statusChan <- "[+] Executed request: Close All Zoom Windows"
+		} else {
+			errorMsg = "Failed to close Zoom windows"
+			sm.statusChan <- "[x] Failed to close Zoom windows"
+		}
 
 	case "join_current_class":
+		logger.Verbose("[-] Executing: Join Current Class")
 		currentClass := sm.CheckCurrentClass()
 		if currentClass != nil {
-			sm.openClassLink(*currentClass)
-			success = true
-			sm.statusChan <- fmt.Sprintf("✅ Executed request: Joined current class: %s", currentClass.Subject)
+			logger.Verbose("[-] Found current class: %s", currentClass.Subject)
+
+			// Check if in meeting before joining
+			if sm.config.ZoomAPI.Enabled && sm.zoomClient != nil {
+				if inMeeting, err := sm.checkIfInMeetingWithLogging(); err == nil && inMeeting {
+					logger.Verbose("[>] User is in a meeting, starting delayed join for current class: %s", currentClass.Subject)
+					go sm.delayedClassJoin(*currentClass, 30*time.Second) // Shorter delay for manual requests
+					success = true
+					sm.statusChan <- fmt.Sprintf("[+] Queued delayed join: %s (user in meeting)", currentClass.Subject)
+				} else {
+					sm.openClassLinkWithLogging(*currentClass, "requested via queue")
+					success = true
+					sm.statusChan <- fmt.Sprintf("[+] Executed request: Joined current class: %s", currentClass.Subject)
+				}
+			} else {
+				sm.openClassLinkWithLogging(*currentClass, "requested via queue")
+				success = true
+				sm.statusChan <- fmt.Sprintf("[+] Executed request: Joined current class: %s", currentClass.Subject)
+			}
 		} else {
 			success = false
 			errorMsg = "No current class in session"
-			sm.statusChan <- "❌ Executed request: No current class to join"
+			logger.Verbose("[x] No current class found")
+			sm.statusChan <- "[x] Executed request: No current class to join"
 		}
 
 	default:
 		success = false
 		errorMsg = fmt.Sprintf("Unknown request type: %s", request.RequestType)
-		log.Printf("Unknown request type: %s", request.RequestType)
+		logger.Verbose("[x] Unknown request type: %s", request.RequestType)
 	}
 
 	// Update status and remove if successful
 	if success {
+		logger.Verbose("[+] Request completed successfully: %s", request.RequestType)
 		if err := sm.mongoClient.UpdateRequestStatus(request.ID, "completed", ""); err != nil {
-			log.Printf("Failed to update request status to completed: %v", err)
+			logger.Verbose("[x] Failed to update request status to completed: %v", err)
 		}
 
 		// Remove completed request from queue
 		if err := sm.mongoClient.RemoveCompletedRequest(request.ID); err != nil {
-			log.Printf("Failed to remove completed request: %v", err)
+			logger.Verbose("[x] Failed to remove completed request: %v", err)
 		}
 	} else {
+		logger.Verbose("[x] Request failed: %s - %s", request.RequestType, errorMsg)
 		if err := sm.mongoClient.UpdateRequestStatus(request.ID, "failed", errorMsg); err != nil {
-			log.Printf("Failed to update request status to failed: %v", err)
+			logger.Verbose("[x] Failed to update request status to failed: %v", err)
 		}
 	}
 }

@@ -34,8 +34,16 @@ type Config struct {
 	ZoomAPI     ZoomAPIConfig   `json:"zoom_api"`
 }
 
-// LoadConfig loads configuration from file or creates default
+// DefaultConfigPath is the default config file name
+const DefaultConfigPath = "class_config.json"
+
+// LoadConfig loads configuration from the default path
 func LoadConfig() Config {
+	return LoadConfigFromPath(DefaultConfigPath)
+}
+
+// LoadConfigFromPath loads configuration from a specific path
+func LoadConfigFromPath(path string) Config {
 	config := Config{
 		Classes:     getDefaultSchedule(),
 		DefaultLink: "", // You'll need to add your default Zoom link
@@ -52,20 +60,27 @@ func LoadConfig() Config {
 	}
 
 	// Try to load from config file
-	if data, err := os.ReadFile("class_config.json"); err == nil {
-		json.Unmarshal(data, &config)
+	if data, err := os.ReadFile(path); err == nil {
+		if err := json.Unmarshal(data, &config); err != nil {
+			// Silently use default config if parse fails
+		}
 	} else {
-		// Save default config
-		SaveConfig(config)
+		// Save default config to the path
+		SaveConfigToPath(config, path)
 	}
 
 	return config
 }
 
-// SaveConfig saves configuration to file
+// SaveConfig saves configuration to the default file
 func SaveConfig(config Config) {
+	SaveConfigToPath(config, DefaultConfigPath)
+}
+
+// SaveConfigToPath saves configuration to a specific path
+func SaveConfigToPath(config Config, path string) {
 	data, _ := json.MarshalIndent(config, "", "  ")
-	os.WriteFile("class_config.json", data, 0644)
+	os.WriteFile(path, data, 0644)
 }
 
 // getDefaultSchedule returns the default class schedule

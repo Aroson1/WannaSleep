@@ -2,7 +2,6 @@ package ui
 
 import (
 	"fmt"
-	"log"
 	"os/exec"
 	"runtime"
 	"strings"
@@ -12,9 +11,11 @@ import (
 	"fyne.io/fyne/v2/app"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
+	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
 	"zoom-scheduler/internal/config"
+	"zoom-scheduler/internal/logger"
 	"zoom-scheduler/internal/mongodb"
 	"zoom-scheduler/internal/scheduler"
 )
@@ -26,19 +27,13 @@ type MongoDBAdapter struct {
 
 // GetPendingRequests adapts MongoDB requests to scheduler interface
 func (m *MongoDBAdapter) GetPendingRequests() ([]scheduler.RequestQueue, error) {
-	log.Printf("MongoDBAdapter: Fetching pending requests from MongoDB...")
 	mongoRequests, err := m.client.GetPendingRequests()
 	if err != nil {
-		log.Printf("MongoDBAdapter: Error fetching requests: %v", err)
 		return nil, err
 	}
 
-	log.Printf("MongoDBAdapter: Found %d MongoDB requests", len(mongoRequests))
-
-	// Convert from MongoDB RequestQueue to scheduler RequestQueue
 	result := make([]scheduler.RequestQueue, len(mongoRequests))
 	for i, req := range mongoRequests {
-		log.Printf("MongoDBAdapter: Converting request %d: ID=%s, Type=%s, Status=%s", i, req.ID, req.RequestType, req.Status)
 		result[i] = scheduler.RequestQueue{
 			ID:          req.ID,
 			RequestType: req.RequestType,
@@ -47,7 +42,6 @@ func (m *MongoDBAdapter) GetPendingRequests() ([]scheduler.RequestQueue, error) 
 		}
 	}
 
-	log.Printf("MongoDBAdapter: Returning %d converted requests", len(result))
 	return result, nil
 }
 
@@ -61,8 +55,8 @@ func (m *MongoDBAdapter) RemoveCompletedRequest(requestID string) error {
 	return m.client.RemoveCompletedRequest(requestID)
 }
 
-// Application represents the main UI application
-type Application struct {
+// WindowApplication represents the window-based UI application (no tray)
+type WindowApplication struct {
 	app         fyne.App
 	mainWindow  fyne.Window
 	scheduler   *scheduler.Manager
@@ -71,55 +65,33 @@ type Application struct {
 	mongoClient *mongodb.Client
 }
 
-// NewApplication creates a new UI application
-func NewApplication() *Application {
-	myApp := app.NewWithID("com.student.zooomscheduler")
-
-	// Load configuration
-	cfg := config.LoadConfig()
+// NewWindowApplication creates a new window application (called from terminal with -w flag)
+func NewWindowApplication() *WindowApplication {
+	myApp := app.NewWithID("com.wannasleep.scheduler")
 
 	// Create status channel
 	statusChan := make(chan string, 10)
 
-	// Create schedule manager
-	manager := scheduler.NewManager(cfg, statusChan)
+	// Try to connect to MongoDB
+	mongoClient, err := mongodb.NewClient()
+	var manager *scheduler.Manager
+	var cfg config.Config
 
-	// Create the main window
-	mainWindow := myApp.NewWindow("Zooom Class Scheduler")
-	resourceIconPng, _ := fyne.LoadResourceFromPath("icon.png")
-	mainWindow.SetIcon(resourceIconPng)
-	mainWindow.Show()
-
-	return &Application{
-		app:         myApp,
-		mainWindow:  mainWindow,
-		mongoClient: nil,
-		scheduler:   manager,
-		statusChan:  statusChan,
+	if err != nil {
+		logger.Verbose("MongoDB not available: %v", err)
+		cfg = config.LoadConfig()
+		manager = scheduler.NewManager(cfg, statusChan)
+	} else {
+		cfg = mongoClient.LoadConfig()
+		mongoAdapter := &MongoDBAdapter{client: mongoClient}
+		manager = scheduler.NewManagerWithMongoDB(cfg, statusChan, mongoAdapter)
 	}
-}
-
-// NewApplicationWithMongoDB creates a new UI application with MongoDB support
-func NewApplicationWithMongoDB(mongoClient *mongodb.Client) *Application {
-	myApp := app.NewWithID("com.student.zooomscheduler")
-
-	// Load configuration from MongoDB
-	cfg := mongoClient.LoadConfig()
-
-	// Create status channel
-	statusChan := make(chan string, 10)
-
-	// Create schedule manager with MongoDB support
-	mongoAdapter := &MongoDBAdapter{client: mongoClient}
-	manager := scheduler.NewManagerWithMongoDB(cfg, statusChan, mongoAdapter)
 
 	// Create the main window
-	mainWindow := myApp.NewWindow("Zooom Class Scheduler")
-	resourceIconPng, _ := fyne.LoadResourceFromPath("icon.png")
-	mainWindow.SetIcon(resourceIconPng)
-	mainWindow.Show()
+	mainWindow := myApp.NewWindow("WannaSleep - Zoom Class Scheduler")
+	mainWindow.SetMaster() // Close app when this window closes
 
-	return &Application{
+	return &WindowApplication{
 		app:         myApp,
 		mainWindow:  mainWindow,
 		mongoClient: mongoClient,
@@ -128,110 +100,177 @@ func NewApplicationWithMongoDB(mongoClient *mongodb.Client) *Application {
 	}
 }
 
-// Run starts the UI application
-func (a *Application) Run() {
+// Run starts the window application
+func (a *WindowApplication) Run() {
 	a.setupUI()
 	a.startStatusMonitor()
 
 	// Start the scheduler automatically
 	a.scheduler.Start()
 
-	// Check for current class and join if one is in session
+	// Check for current class
 	go func() {
-		time.Sleep(1 * time.Second) // Give the app time to initialize
+		time.Sleep(1 * time.Second)
 		a.scheduler.JoinCurrentClass()
 	}()
 
-	// Show next few classes
-	go func() {
-		time.Sleep(2 * time.Second)
-		a.scheduler.ShowUpcomingClasses()
-	}()
+	// Handle window close - cleanup
+	a.mainWindow.SetOnClosed(func() {
+		a.scheduler.Stop()
+		if a.mongoClient != nil {
+			a.mongoClient.Close()
+		}
+	})
 
-	a.app.Run()
+	a.mainWindow.ShowAndRun()
 }
 
 // setupUI creates and configures the user interface
-func (a *Application) setupUI() {
-	// Create status widget
+func (a *WindowApplication) setupUI() {
+	// Title
+	titleLabel := widget.NewLabelWithStyle(
+		"WannaSleep",
+		fyne.TextAlignCenter,
+		fyne.TextStyle{Bold: true},
+	)
+	subtitleLabel := widget.NewLabelWithStyle(
+		"When waking up for classes is just too much...",
+		fyne.TextAlignCenter,
+		fyne.TextStyle{Italic: true},
+	)
+
+	// Status widget
 	a.statusLabel = widget.NewLabel("Status: Ready")
+	a.statusLabel.Wrapping = fyne.TextWrapWord
 
-	// Create buttons
-	startBtn := widget.NewButton("Start Scheduler", func() {
-		a.scheduler.Start()
-	})
+	// MongoDB status
+	mongoStatus := "[x] MongoDB: Disconnected"
+	if a.mongoClient != nil {
+		mongoStatus = "[+] MongoDB: Connected"
+	}
+	mongoLabel := widget.NewLabel(mongoStatus)
 
-	stopBtn := widget.NewButton("Stop Scheduler", func() {
-		a.scheduler.Stop()
-	})
+	// Zoom API status
+	cfg := a.scheduler.GetConfig()
+	zoomStatus := "[x] Zoom API: Disabled"
+	if cfg.ZoomAPI.Enabled {
+		zoomStatus = "[+] Zoom API: Enabled"
+	}
+	zoomLabel := widget.NewLabel(zoomStatus)
 
-	joinCurrentBtn := widget.NewButton("Join Current Class", func() {
+	// Create buttons with icons
+	joinBtn := widget.NewButtonWithIcon("Join Current Class", theme.MediaPlayIcon(), func() {
 		a.scheduler.JoinCurrentClass()
 	})
 
-	showScheduleBtn := widget.NewButton("Show Schedule", func() {
-		a.scheduler.ShowUpcomingClasses()
+	scheduleBtn := widget.NewButtonWithIcon("Show Schedule", theme.ListIcon(), func() {
+		a.showScheduleDialog()
 	})
 
-	// Manual override button to close all Zoom windows
-	closeZoomBtn := widget.NewButton("🚫 Close All Zoom Windows", func() {
+	closeZoomBtn := widget.NewButtonWithIcon("Close All Zoom", theme.CancelIcon(), func() {
 		a.scheduler.CloseAllZoomWindows()
-		a.statusChan <- "Attempted to close all Zoom windows"
+		a.statusChan <- "Closed all Zoom windows"
 	})
 
-	// Setup button for MongoDB and OAuth
-	setupBtn := widget.NewButton("⚙️ Setup Everything", func() {
+	setupBtn := widget.NewButtonWithIcon("Setup Zoom API", theme.SettingsIcon(), func() {
 		a.showSetupDialog()
 	})
 
-	// Create Zoom API status indicator
-	cfg := a.scheduler.GetConfig()
-	zoomStatus := "Zoom API: Disabled"
-	if cfg.ZoomAPI.Enabled {
-		zoomStatus = "Zoom API: Enabled ✓"
-	}
-	zoomStatusLabel := widget.NewLabel(zoomStatus)
+	restartBtn := widget.NewButtonWithIcon("Restart Scheduler", theme.ViewRefreshIcon(), func() {
+		a.scheduler.Stop()
+		time.Sleep(500 * time.Millisecond)
+		a.scheduler.Start()
+		a.statusChan <- "Scheduler restarted"
+	})
+
+	// Current class info
+	currentClassLabel := widget.NewLabel("")
+	go func() {
+		for {
+			currentClass := a.scheduler.CheckCurrentClass()
+			if currentClass != nil {
+				currentClassLabel.SetText(fmt.Sprintf("> Current: %s", currentClass.Subject))
+			} else {
+				currentClassLabel.SetText("No class in session")
+			}
+			time.Sleep(30 * time.Second)
+		}
+	}()
 
 	// Layout
-	content := container.NewVBox(
-		widget.NewLabel("Zoom Class Scheduler"),
+	header := container.NewVBox(
+		titleLabel,
+		subtitleLabel,
 		widget.NewSeparator(),
-		a.statusLabel,
-		zoomStatusLabel,
-		widget.NewSeparator(),
-		joinCurrentBtn,
-		showScheduleBtn,
-		widget.NewSeparator(),
-		closeZoomBtn,
-		setupBtn,
-		widget.NewSeparator(),
-		startBtn,
-		stopBtn,
 	)
 
-	a.mainWindow.SetContent(content)
-	a.mainWindow.Resize(fyne.NewSize(350, 500))
+	statusBox := container.NewVBox(
+		mongoLabel,
+		zoomLabel,
+		currentClassLabel,
+		widget.NewSeparator(),
+		a.statusLabel,
+	)
+
+	buttonGrid := container.NewGridWithColumns(2,
+		joinBtn,
+		scheduleBtn,
+		closeZoomBtn,
+		setupBtn,
+	)
+
+	content := container.NewVBox(
+		header,
+		statusBox,
+		widget.NewSeparator(),
+		buttonGrid,
+		widget.NewSeparator(),
+		restartBtn,
+	)
+
+	// Add padding
+	paddedContent := container.NewPadded(content)
+
+	a.mainWindow.SetContent(paddedContent)
+	a.mainWindow.Resize(fyne.NewSize(400, 450))
 	a.mainWindow.CenterOnScreen()
 }
 
-// showSetupDialog displays a dialog for configuring Zoom credentials
-func (a *Application) showSetupDialog() {
-	if a.mongoClient == nil {
-		a.statusChan <- "❌ MongoDB not available - cannot setup"
-		return
+// showScheduleDialog shows the weekly schedule in a dialog
+func (a *WindowApplication) showScheduleDialog() {
+	cfg := a.scheduler.GetConfig()
+	days := []string{"Monday", "Tuesday", "Wednesday", "Thursday", "Friday"}
+
+	var scheduleText strings.Builder
+	for _, day := range days {
+		scheduleText.WriteString(fmt.Sprintf("\n%s:\n", day))
+		hasClasses := false
+		for _, class := range cfg.Classes {
+			if class.Day == day && class.IsEnabled {
+				hasClasses = true
+				scheduleText.WriteString(fmt.Sprintf("  %s - %s\n", class.Time, class.Subject))
+			}
+		}
+		if !hasClasses {
+			scheduleText.WriteString("  (no classes)\n")
+		}
 	}
 
-	// Instructions
-	instructions := widget.NewRichTextFromMarkdown(`
-**Get your Zoom OAuth credentials:**
+	content := widget.NewLabel(scheduleText.String())
+	content.Wrapping = fyne.TextWrapWord
 
-1. Go to [Zoom Marketplace](https://marketplace.zoom.us/)
-2. Click "Develop" → "Build App"
-3. Choose "Server-to-Server OAuth" app type
-4. Fill in app details and get your credentials below
-5. Add these scopes: user:read, meeting:read
+	scroll := container.NewVScroll(content)
+	scroll.SetMinSize(fyne.NewSize(350, 400))
 
-**Required Information:**`)
+	dialog.ShowCustom("Weekly Schedule", "Close", scroll, a.mainWindow)
+}
+
+// showSetupDialog displays a dialog for configuring Zoom credentials
+func (a *WindowApplication) showSetupDialog() {
+	if a.mongoClient == nil {
+		dialog.ShowError(fmt.Errorf("MongoDB connection required for Zoom setup"), a.mainWindow)
+		return
+	}
 
 	// Create form fields
 	clientIDEntry := widget.NewEntry()
@@ -243,21 +282,21 @@ func (a *Application) showSetupDialog() {
 	accountIDEntry := widget.NewEntry()
 	accountIDEntry.SetPlaceHolder("Your Zoom Account ID")
 
-	// Form
+	instructions := widget.NewLabel("Get credentials from marketplace.zoom.us\nCreate a Server-to-Server OAuth app\nAdd scopes: user:read, meeting:read")
+	instructions.Wrapping = fyne.TextWrapWord
+
 	form := container.NewVBox(
 		instructions,
 		widget.NewSeparator(),
-		&widget.Form{
-			Items: []*widget.FormItem{
-				{Text: "Client ID:", Widget: clientIDEntry},
-				{Text: "Client Secret:", Widget: clientSecretEntry},
-				{Text: "Account ID:", Widget: accountIDEntry},
-			},
-		},
+		widget.NewLabel("Client ID:"),
+		clientIDEntry,
+		widget.NewLabel("Client Secret:"),
+		clientSecretEntry,
+		widget.NewLabel("Account ID:"),
+		accountIDEntry,
 	)
 
-	// Dialog
-	dialog := dialog.NewCustomConfirm("Zoom OAuth Setup", "Setup", "Cancel", form, func(confirmed bool) {
+	dialog.ShowCustomConfirm("Zoom OAuth Setup", "Save", "Cancel", form, func(confirmed bool) {
 		if !confirmed {
 			return
 		}
@@ -267,46 +306,36 @@ func (a *Application) showSetupDialog() {
 		accountID := strings.TrimSpace(accountIDEntry.Text)
 
 		if clientID == "" || clientSecret == "" || accountID == "" {
-			a.statusChan <- "❌ All fields are required"
+			a.statusChan <- "Error: All fields are required"
 			return
 		}
 
 		go func() {
-			a.statusChan <- "Setting up Zoom configuration..."
+			a.statusChan <- "Saving Zoom configuration..."
 
-			// Setup Zoom config in MongoDB
 			if err := a.mongoClient.SetupZoomConfig(clientID, clientSecret, accountID); err != nil {
-				a.statusChan <- fmt.Sprintf("❌ Failed to save Zoom config: %v", err)
+				a.statusChan <- fmt.Sprintf("Failed: %v", err)
 				return
 			}
 
-			// Setup MongoDB with default timetable
 			if err := a.mongoClient.SetupDefaultTimetable(); err != nil {
-				a.statusChan <- fmt.Sprintf("❌ MongoDB setup failed: %v", err)
-			} else {
-				a.statusChan <- "✅ Default timetable uploaded to MongoDB"
+				a.statusChan <- fmt.Sprintf("Timetable: %v", err)
 			}
 
-			// Reload config and update scheduler
 			cfg := a.mongoClient.LoadConfig()
 			a.scheduler.UpdateConfig(cfg)
 
-			// Setup Zoom OAuth
 			if err := a.scheduler.SetupZoomOAuth(); err != nil {
-				a.statusChan <- fmt.Sprintf("❌ Zoom OAuth setup failed: %v", err)
+				a.statusChan <- fmt.Sprintf("OAuth: %v", err)
+			} else {
+				a.statusChan <- "Zoom configured successfully!"
 			}
-
-			a.statusChan <- "✅ Setup completed! Check frontend at http://localhost:3000"
 		}()
-
 	}, a.mainWindow)
-
-	dialog.Resize(fyne.NewSize(500, 400))
-	dialog.Show()
 }
 
 // startStatusMonitor starts monitoring status updates
-func (a *Application) startStatusMonitor() {
+func (a *WindowApplication) startStatusMonitor() {
 	go func() {
 		for msg := range a.statusChan {
 			a.statusLabel.SetText(fmt.Sprintf("Status: %s", msg))
@@ -314,8 +343,87 @@ func (a *Application) startStatusMonitor() {
 	}()
 }
 
+// ============================================================================
+// Legacy Application (kept for backward compatibility, but deprecated)
+// ============================================================================
+
+// Application represents the legacy UI application (deprecated)
+type Application struct {
+	app         fyne.App
+	mainWindow  fyne.Window
+	scheduler   *scheduler.Manager
+	statusChan  chan string
+	statusLabel *widget.Label
+	mongoClient *mongodb.Client
+}
+
+// NewApplication creates a new UI application (deprecated - use NewWindowApplication)
+func NewApplication() *Application {
+	logger.Verbose("Warning: NewApplication is deprecated, use NewWindowApplication instead")
+	myApp := app.NewWithID("com.student.zooomscheduler")
+	cfg := config.LoadConfig()
+	statusChan := make(chan string, 10)
+	manager := scheduler.NewManager(cfg, statusChan)
+	mainWindow := myApp.NewWindow("Zoom Class Scheduler (Legacy)")
+
+	return &Application{
+		app:         myApp,
+		mainWindow:  mainWindow,
+		mongoClient: nil,
+		scheduler:   manager,
+		statusChan:  statusChan,
+	}
+}
+
+// NewApplicationWithMongoDB creates a new UI application with MongoDB support (deprecated)
+func NewApplicationWithMongoDB(mongoClient *mongodb.Client) *Application {
+	logger.Verbose("Warning: NewApplicationWithMongoDB is deprecated, use NewWindowApplication instead")
+	myApp := app.NewWithID("com.student.zooomscheduler")
+	cfg := mongoClient.LoadConfig()
+	statusChan := make(chan string, 10)
+	mongoAdapter := &MongoDBAdapter{client: mongoClient}
+	manager := scheduler.NewManagerWithMongoDB(cfg, statusChan, mongoAdapter)
+	mainWindow := myApp.NewWindow("Zoom Class Scheduler (Legacy)")
+
+	return &Application{
+		app:         myApp,
+		mainWindow:  mainWindow,
+		mongoClient: mongoClient,
+		scheduler:   manager,
+		statusChan:  statusChan,
+	}
+}
+
+// Run starts the legacy UI application
+func (a *Application) Run() {
+	a.statusLabel = widget.NewLabel("Status: Ready")
+
+	content := container.NewVBox(
+		widget.NewLabel("[!] Legacy Mode - Use 'wannasleep -w' instead"),
+		a.statusLabel,
+		widget.NewButton("Join Current Class", func() {
+			a.scheduler.JoinCurrentClass()
+		}),
+		widget.NewButton("Close Zoom", func() {
+			a.scheduler.CloseAllZoomWindows()
+		}),
+	)
+
+	a.mainWindow.SetContent(content)
+	a.mainWindow.Resize(fyne.NewSize(300, 200))
+	a.scheduler.Start()
+
+	go func() {
+		for msg := range a.statusChan {
+			a.statusLabel.SetText(msg)
+		}
+	}()
+
+	a.app.Run()
+}
+
 // openConfigFile opens the configuration file with the default editor
-func (a *Application) openConfigFile() {
+func openConfigFile() {
 	configFile := "class_config.json"
 	switch runtime.GOOS {
 	case "windows":

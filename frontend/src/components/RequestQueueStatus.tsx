@@ -13,13 +13,17 @@ interface QueueRequest {
   errorMsg?: string;
 }
 
-export default function RequestQueueStatus() {
+interface RequestQueueStatusProps {
+  deviceId: string;
+}
+
+export default function RequestQueueStatus({ deviceId }: RequestQueueStatusProps) {
   const [requests, setRequests] = useState<QueueRequest[]>([]);
   const [loading, setLoading] = useState(true);
 
   const fetchRequests = async () => {
     try {
-      const response = await fetch('/api/request-queue');
+      const response = await fetch(`/api/request-queue?deviceId=${encodeURIComponent(deviceId)}`);
       if (response.ok) {
         const data = await response.json();
         setRequests(data);
@@ -33,7 +37,7 @@ export default function RequestQueueStatus() {
 
   const clearRequest = async (id: string) => {
     try {
-      const response = await fetch(`/api/request-queue?id=${id}`, {
+      const response = await fetch(`/api/request-queue?id=${id}&deviceId=${encodeURIComponent(deviceId)}`, {
         method: 'DELETE',
       });
       if (response.ok) {
@@ -49,7 +53,7 @@ export default function RequestQueueStatus() {
     // Auto-refresh every 10 seconds
     const interval = setInterval(fetchRequests, 10000);
     return () => clearInterval(interval);
-  }, []);
+  }, [deviceId]);
 
   const getStatusIcon = (status: string) => {
     switch (status) {
@@ -69,15 +73,15 @@ export default function RequestQueueStatus() {
   const getStatusColor = (status: string) => {
     switch (status) {
       case 'pending':
-        return 'bg-yellow-100 text-yellow-800 border-yellow-200';
+        return 'bg-yellow-900/30 text-yellow-400 border-yellow-800';
       case 'processing':
-        return 'bg-blue-100 text-blue-800 border-blue-200';
+        return 'bg-cyan-900/30 text-cyan-400 border-cyan-800';
       case 'completed':
-        return 'bg-green-100 text-green-800 border-green-200';
+        return 'bg-green-900/30 text-green-400 border-green-800';
       case 'failed':
-        return 'bg-red-100 text-red-800 border-red-200';
+        return 'bg-red-900/30 text-red-400 border-red-800';
       default:
-        return 'bg-gray-100 text-gray-800 border-gray-200';
+        return 'bg-gray-800 text-gray-400 border-gray-700';
     }
   };
 
@@ -87,28 +91,28 @@ export default function RequestQueueStatus() {
 
   if (loading) {
     return (
-      <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-4">
-        <h3 className="text-lg font-semibold text-gray-900 mb-4">Request Queue Status</h3>
+      <div className="bg-gray-900 rounded-lg shadow-sm border border-gray-800 p-4">
+        <h3 className="text-lg font-semibold text-white mb-4">Request Queue Status</h3>
         <div className="flex items-center justify-center py-4">
-          <Loader className="w-6 h-6 animate-spin text-blue-500" />
-          <span className="ml-2 text-gray-600">Loading...</span>
+          <Loader className="w-6 h-6 animate-spin text-cyan-500" />
+          <span className="ml-2 text-gray-400">Loading...</span>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-4">
+    <div className="bg-gray-900 rounded-lg shadow-sm border border-gray-800 p-4">
       <div className="flex items-center justify-between mb-4">
-        <h3 className="text-lg font-semibold text-gray-900">Request Queue Status</h3>
-        <Button onClick={fetchRequests} variant="outline" size="sm">
+        <h3 className="text-lg font-semibold text-white">Request Queue Status</h3>
+        <Button onClick={fetchRequests} variant="outline" size="sm" className="border-gray-700 text-gray-300 hover:text-white hover:bg-gray-800">
           Refresh
         </Button>
       </div>
       
       {requests.length === 0 ? (
         <div className="py-6 text-center text-gray-500">
-          <Clock className="w-8 h-8 mx-auto mb-2 text-gray-400" />
+          <Clock className="w-8 h-8 mx-auto mb-2 text-gray-600" />
           <p>No requests in queue</p>
         </div>
       ) : (
@@ -116,7 +120,7 @@ export default function RequestQueueStatus() {
           {requests.map((request) => (
             <div 
               key={request._id} 
-              className={`flex items-center justify-between p-3 rounded-lg border ${getStatusColor(request.status)}`}
+              className={`flex flex-col sm:flex-row sm:items-center justify-between p-3 rounded-lg border gap-2 ${getStatusColor(request.status)}`}
             >
               <div className="flex items-center gap-3">
                 {getStatusIcon(request.status)}
@@ -126,7 +130,7 @@ export default function RequestQueueStatus() {
                     {new Date(request.createdAt).toLocaleString()}
                   </p>
                   {request.errorMsg && (
-                    <p className="text-sm text-red-600 mt-1">{request.errorMsg}</p>
+                    <p className="text-sm text-red-400 mt-1">{request.errorMsg}</p>
                   )}
                 </div>
               </div>
@@ -139,7 +143,7 @@ export default function RequestQueueStatus() {
                     onClick={() => clearRequest(request._id)}
                     variant="ghost"
                     size="sm"
-                    className="text-xs"
+                    className="text-xs text-gray-400 hover:text-white hover:bg-gray-800"
                   >
                     Clear
                   </Button>

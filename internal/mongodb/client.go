@@ -3,13 +3,15 @@ package mongodb
 import (
 	"context"
 	"fmt"
-	"log"
 	"os"
+	"sync"
 	"time"
 
 	"zoom-scheduler/internal/config"
+	"zoom-scheduler/internal/logger"
 
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
 )
@@ -79,7 +81,7 @@ func NewClient() (*Client, error) {
 	}
 
 	db := client.Database("zoomlogger")
-	log.Println("Connected to MongoDB successfully")
+	logger.Verbose("Connected to MongoDB successfully")
 
 	return &Client{
 		client: client,
@@ -174,39 +176,37 @@ func (c *Client) UpdateZoomTokens(tokens map[string]interface{}) error {
 
 // LoadConfig loads configuration from MongoDB, falling back to JSON if MongoDB is unavailable
 func (c *Client) LoadConfig() config.Config {
+	return c.LoadConfigForDevice("")
+}
+
+// LoadConfigForDevice loads configuration for a specific device ID
+func (c *Client) LoadConfigForDevice(deviceID string) config.Config {
 	// Try to load from MongoDB first
-	classes, err := c.GetClasses()
+	classes, err := c.GetClassesForDevice(deviceID)
 	if err != nil {
-		log.Printf("Failed to load classes from MongoDB: %v", err)
+		logger.Verbose("Failed to load classes from MongoDB: %v", err)
 		// Fall back to JSON config
 		return config.LoadConfig()
 	}
 
-	zoomConfig, err := c.GetZoomConfig()
+	zoomConfig, err := c.GetZoomConfigForDevice(deviceID)
 	if err != nil {
-		log.Printf("Failed to load zoom config from MongoDB: %v", err)
+		logger.Verbose("Failed to load zoom config from MongoDB: %v", err)
 		// Fall back to JSON config
 		return config.LoadConfig()
 	}
 
-	// Debug logging for Zoom config
-	if zoomConfig != nil {
-		clientIDMask := "***EMPTY***"
-		if zoomConfig.ClientID != "" {
-			clientIDMask = zoomConfig.ClientID[:4] + "****"
-		}
-		accountIDMask := "***EMPTY***"
-		if zoomConfig.AccountID != "" {
-			accountIDMask = zoomConfig.AccountID[:4] + "****"
-		}
-		log.Printf("Loaded Zoom config from MongoDB - Enabled: %v, ClientID: %s, AccountID: %s",
-			zoomConfig.Enabled, clientIDMask, accountIDMask)
-	} else {
-		log.Println("No Zoom config found in MongoDB, falling back to JSON")
+	// Debug logging for Zoom config (only in verbose mode)
+	if zoomConfig != nil && zoomConfig.ClientID != "" {
+		logger.Verbose("Loaded Zoom config from MongoDB - Enabled: %v", zoomConfig.Enabled)
+	}
+
+	if len(classes) == 0 {
+		logger.Verbose("No classes found in MongoDB for device, falling back to JSON")
 		return config.LoadConfig()
 	}
 
-	log.Printf("Loaded %d classes from MongoDB", len(classes))
+	logger.Verbose("Loaded %d classes from MongoDB", len(classes))
 
 	// Load the default links from JSON config as fallback
 	jsonConfig := config.LoadConfig()
@@ -217,6 +217,92 @@ func (c *Client) LoadConfig() config.Config {
 		QuantumLink: jsonConfig.QuantumLink,
 		ZoomAPI:     *zoomConfig,
 	}
+}
+
+// GetClassesForDevice retrieves classes for a specific device
+func (c *Client) GetClassesForDevice(deviceID string) ([]config.ClassSchedule, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	filter := bson.M{}
+	if deviceID != "" {
+		// Filter by device ID or get classes without device ID (legacy)
+		filter = bson.M{
+			"$or": []bson.M{
+				{"deviceId": deviceID},
+				{"deviceId": bson.M{"$exists": false}},
+			},
+		}
+	}
+
+	cursor, err := c.db.Collection("classes").Find(ctx, filter)
+	if err != nil {
+		return nil, fmt.Errorf("failed to find classes: %w", err)
+	}
+	defer cursor.Close(ctx)
+
+	var mongoClasses []ClassSchedule
+	if err = cursor.All(ctx, &mongoClasses); err != nil {
+		return nil, fmt.Errorf("failed to decode classes: %w", err)
+	}
+
+	// Convert MongoDB classes to config classes
+	var classes []config.ClassSchedule
+	for _, cls := range mongoClasses {
+		classes = append(classes, config.ClassSchedule{
+			Day:       cls.Day,
+			Time:      cls.Time,
+			Subject:   cls.Subject,
+			Link:      cls.Link,
+			IsEnabled: cls.IsEnabled,
+		})
+	}
+
+	return classes, nil
+}
+
+// GetZoomConfigForDevice retrieves zoom config for a specific device
+func (c *Client) GetZoomConfigForDevice(deviceID string) (*config.ZoomAPIConfig, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	filter := bson.M{}
+	if deviceID != "" {
+		filter = bson.M{
+			"$or": []bson.M{
+				{"deviceId": deviceID},
+				{"deviceId": bson.M{"$exists": false}},
+			},
+		}
+	}
+
+	var mongoConfig ZoomConfig
+	err := c.db.Collection("zoom_config").FindOne(ctx, filter).Decode(&mongoConfig)
+	if err != nil {
+		if err == mongo.ErrNoDocuments {
+			return &config.ZoomAPIConfig{
+				Enabled:      false,
+				ClientID:     "",
+				ClientSecret: "",
+				AccountID:    "",
+			}, nil // Return default config if none found
+		}
+		return nil, fmt.Errorf("failed to find zoom config: %w", err)
+	}
+
+	// Convert MongoDB config to internal config
+	configData := &config.ZoomAPIConfig{
+		Enabled:      mongoConfig.Enabled,
+		ClientID:     mongoConfig.ClientID,
+		ClientSecret: mongoConfig.ClientSecret,
+		AccountID:    mongoConfig.AccountID,
+		UserID:       mongoConfig.UserID,
+		AccessToken:  mongoConfig.AccessToken,
+		TokenExpiry:  mongoConfig.TokenExpiry,
+		OAuthTokens:  mongoConfig.OAuthTokens,
+	}
+
+	return configData, nil
 }
 
 // SetupDefaultTimetable uploads the default timetable to MongoDB
@@ -234,7 +320,7 @@ func (c *Client) SetupDefaultTimetable() error {
 	}
 
 	if count > 0 {
-		log.Printf("Classes already exist in MongoDB (%d found), skipping default setup", count)
+		logger.Verbose("Classes already exist in MongoDB (%d found), skipping default setup", count)
 		return nil
 	}
 
@@ -261,7 +347,7 @@ func (c *Client) SetupDefaultTimetable() error {
 		if err != nil {
 			return fmt.Errorf("failed to insert default classes: %w", err)
 		}
-		log.Printf("Successfully uploaded %d default classes to MongoDB", len(mongoClasses))
+		logger.Verbose("Successfully uploaded %d default classes to MongoDB", len(mongoClasses))
 	}
 
 	// Setup default zoom config if it doesn't exist
@@ -288,7 +374,7 @@ func (c *Client) SetupDefaultTimetable() error {
 		if err != nil {
 			return fmt.Errorf("failed to insert default zoom config: %w", err)
 		}
-		log.Println("Successfully uploaded default zoom config to MongoDB")
+		logger.Verbose("Successfully uploaded default zoom config to MongoDB")
 	}
 
 	return nil
@@ -331,14 +417,14 @@ func (c *Client) SetupZoomConfig(clientID, clientSecret, accountID string) error
 		if err != nil {
 			return fmt.Errorf("failed to update zoom config: %w", err)
 		}
-		log.Println("Updated existing Zoom configuration in MongoDB")
+		logger.Verbose("Updated existing Zoom configuration in MongoDB")
 	} else {
 		// Insert new config
 		_, err = c.db.Collection("zoom_config").InsertOne(ctx, zoomConfig)
 		if err != nil {
 			return fmt.Errorf("failed to insert zoom config: %w", err)
 		}
-		log.Println("Created new Zoom configuration in MongoDB")
+		logger.Verbose("Created new Zoom configuration in MongoDB")
 	}
 
 	return nil
@@ -360,8 +446,43 @@ func (c *Client) AddRequestToQueue(requestType string) error {
 		return fmt.Errorf("failed to add request to queue: %w", err)
 	}
 
-	log.Printf("Added request to queue: %s", requestType)
+	logger.Verbose("Added request to queue: %s", requestType)
 	return nil
+}
+
+// processedRequests tracks processed request IDs with automatic cleanup
+type processedRequestsCache struct {
+	mu       sync.RWMutex
+	requests map[string]time.Time
+}
+
+var processedCache = &processedRequestsCache{
+	requests: make(map[string]time.Time),
+}
+
+// cleanup removes entries older than 1 hour
+func (p *processedRequestsCache) cleanup() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	cutoff := time.Now().Add(-1 * time.Hour)
+	for id, timestamp := range p.requests {
+		if timestamp.Before(cutoff) {
+			delete(p.requests, id)
+		}
+	}
+}
+
+func (p *processedRequestsCache) isProcessed(id string) bool {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	_, exists := p.requests[id]
+	return exists
+}
+
+func (p *processedRequestsCache) markProcessed(id string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.requests[id] = time.Now()
 }
 
 // GetPendingRequests retrieves all pending requests from the queue
@@ -369,24 +490,41 @@ func (c *Client) GetPendingRequests() ([]RequestQueue, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
+	// Cleanup old entries periodically
+	processedCache.cleanup()
+
 	cursor, err := c.db.Collection("request_queue").Find(ctx, bson.M{"status": "pending"})
 	if err != nil {
 		return nil, fmt.Errorf("failed to find pending requests: %w", err)
 	}
 	defer cursor.Close(ctx)
 
-	var requests []RequestQueue
-	if err = cursor.All(ctx, &requests); err != nil {
+	var allRequests []RequestQueue
+	if err = cursor.All(ctx, &allRequests); err != nil {
 		return nil, fmt.Errorf("failed to decode pending requests: %w", err)
 	}
 
-	return requests, nil
+	var newRequests []RequestQueue
+	for _, request := range allRequests {
+		if !processedCache.isProcessed(request.ID) {
+			processedCache.markProcessed(request.ID)
+			newRequests = append(newRequests, request)
+		}
+	}
+
+	return newRequests, nil
 }
 
 // UpdateRequestStatus updates the status of a request in the queue
 func (c *Client) UpdateRequestStatus(requestID, status string, errorMsg string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+
+	// Convert string ID to ObjectId
+	objectID, err := primitive.ObjectIDFromHex(requestID)
+	if err != nil {
+		return fmt.Errorf("invalid request ID format: %w", err)
+	}
 
 	update := bson.M{
 		"$set": bson.M{
@@ -399,7 +537,7 @@ func (c *Client) UpdateRequestStatus(requestID, status string, errorMsg string) 
 		update["$set"].(bson.M)["errorMsg"] = errorMsg
 	}
 
-	_, err := c.db.Collection("request_queue").UpdateOne(ctx, bson.M{"_id": requestID}, update)
+	_, err = c.db.Collection("request_queue").UpdateOne(ctx, bson.M{"_id": objectID}, update)
 	if err != nil {
 		return fmt.Errorf("failed to update request status: %w", err)
 	}
@@ -412,7 +550,13 @@ func (c *Client) RemoveCompletedRequest(requestID string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	_, err := c.db.Collection("request_queue").DeleteOne(ctx, bson.M{"_id": requestID})
+	// Convert string ID to ObjectId
+	objectID, err := primitive.ObjectIDFromHex(requestID)
+	if err != nil {
+		return fmt.Errorf("invalid request ID format: %w", err)
+	}
+
+	_, err = c.db.Collection("request_queue").DeleteOne(ctx, bson.M{"_id": objectID})
 	if err != nil {
 		return fmt.Errorf("failed to remove completed request: %w", err)
 	}

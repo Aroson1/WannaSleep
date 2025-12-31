@@ -19,7 +19,20 @@ export async function getAllClasses(): Promise<ClassSchedule[]> {
   })) as ClassSchedule[];
 }
 
-export async function createClass(classData: Omit<ClassSchedule, '_id'>): Promise<ClassSchedule> {
+export async function getClassesByDeviceId(deviceId: string): Promise<ClassSchedule[]> {
+  const db = await getDatabase();
+  const classes = await db.collection(COLLECTION_CLASSES)
+    .find({ deviceId })
+    .sort({ day: 1, time: 1 })
+    .toArray();
+  
+  return classes.map(cls => ({
+    ...cls,
+    _id: cls._id.toString(),
+  })) as ClassSchedule[];
+}
+
+export async function createClass(classData: Omit<ClassSchedule, '_id'> & { deviceId?: string }): Promise<ClassSchedule> {
   const db = await getDatabase();
   const now = new Date();
   
@@ -56,11 +69,11 @@ export async function updateClass(id: string, classData: Partial<ClassSchedule>)
     { returnDocument: 'after' }
   );
   
-  if (!result || !result.value) return null;
+  if (!result) return null;
   
   return {
-    ...result.value,
-    _id: result.value._id.toString(),
+    ...result,
+    _id: result._id.toString(),
   } as ClassSchedule;
 }
 
@@ -71,9 +84,10 @@ export async function deleteClass(id: string): Promise<boolean> {
 }
 
 // Zoom API Config operations
-export async function getZoomConfig(): Promise<ZoomApiConfig | null> {
+export async function getZoomConfig(deviceId?: string): Promise<ZoomApiConfig | null> {
   const db = await getDatabase();
-  const config = await db.collection(COLLECTION_ZOOM_CONFIG).findOne({});
+  const query = deviceId ? { deviceId } : {};
+  const config = await db.collection(COLLECTION_ZOOM_CONFIG).findOne(query);
   
   if (!config) return null;
   
@@ -83,11 +97,12 @@ export async function getZoomConfig(): Promise<ZoomApiConfig | null> {
   } as ZoomApiConfig;
 }
 
-export async function saveZoomConfig(configData: Omit<ZoomApiConfig, '_id'>): Promise<ZoomApiConfig> {
+export async function saveZoomConfig(configData: Omit<ZoomApiConfig, '_id'> & { deviceId?: string }): Promise<ZoomApiConfig> {
   const db = await getDatabase();
   const now = new Date();
   
-  const existingConfig = await db.collection(COLLECTION_ZOOM_CONFIG).findOne({});
+  const query = configData.deviceId ? { deviceId: configData.deviceId } : {};
+  const existingConfig = await db.collection(COLLECTION_ZOOM_CONFIG).findOne(query);
   
   if (existingConfig) {
     const result = await db.collection(COLLECTION_ZOOM_CONFIG).findOneAndUpdate(
@@ -101,13 +116,13 @@ export async function saveZoomConfig(configData: Omit<ZoomApiConfig, '_id'>): Pr
       { returnDocument: 'after' }
     );
     
-    if (!result || !result.value) {
+    if (!result) {
       throw new Error('Failed to update zoom config');
     }
     
     return {
-      ...result.value,
-      _id: result.value._id.toString(),
+      ...result,
+      _id: result._id.toString(),
     } as ZoomApiConfig;
   } else {
     const result = await db.collection(COLLECTION_ZOOM_CONFIG).insertOne({

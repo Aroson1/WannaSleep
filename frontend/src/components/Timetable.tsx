@@ -10,9 +10,10 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 
 interface TimetableProps {
   onConfigOpen: () => void;
+  deviceId: string;
 }
 
-export default function Timetable({ onConfigOpen }: TimetableProps) {
+export default function Timetable({ onConfigOpen, deviceId }: TimetableProps) {
   const [classes, setClasses] = useState<ClassSchedule[]>([]);
   const [loading, setLoading] = useState(true);
   const [editingCell, setEditingCell] = useState<{ day: DayOfWeek; time: TimeSlot } | null>(null);
@@ -26,11 +27,11 @@ export default function Timetable({ onConfigOpen }: TimetableProps) {
 
   useEffect(() => {
     fetchClasses();
-  }, []);
+  }, [deviceId]);
 
   const fetchClasses = async () => {
     try {
-      const response = await fetch('/api/classes');
+      const response = await fetch(`/api/classes?deviceId=${encodeURIComponent(deviceId)}`);
       if (response.ok) {
         const data = await response.json();
         setClasses(data);
@@ -56,7 +57,7 @@ export default function Timetable({ onConfigOpen }: TimetableProps) {
     try {
       if (existingClass) {
         // Update existing class
-        const response = await fetch(`/api/classes?id=${existingClass._id}`, {
+        const response = await fetch(`/api/classes?id=${existingClass._id}&deviceId=${encodeURIComponent(deviceId)}`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(formData),
@@ -72,6 +73,7 @@ export default function Timetable({ onConfigOpen }: TimetableProps) {
         const newClassData = {
           day: editingCell.day,
           time: editingCell.time,
+          deviceId,
           ...formData,
         };
 
@@ -118,21 +120,21 @@ export default function Timetable({ onConfigOpen }: TimetableProps) {
       const response = await fetch('/api/request-queue', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ requestType }),
+        body: JSON.stringify({ requestType, deviceId }),
       });
 
       if (response.ok) {
         const result = await response.json();
         console.log(`Request "${requestType}" added to queue:`, result);
         // You could add a toast notification here
-        alert(`✅ Request "${requestType.replace('_', ' ')}" added to queue successfully!`);
+        alert(`Request "${requestType.replace('_', ' ')}" added to queue successfully!`);
       } else {
         console.error('Failed to add request to queue');
-        alert('❌ Failed to add request to queue');
+        alert('Failed to add request to queue');
       }
     } catch (error) {
       console.error('Error adding request to queue:', error);
-      alert('❌ Error adding request to queue');
+      alert('Error adding request to queue');
     }
   };
 
@@ -160,8 +162,8 @@ export default function Timetable({ onConfigOpen }: TimetableProps) {
   if (loading) {
     return (
       <div className="flex items-center justify-center p-8">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
-        <span className="ml-2 text-gray-600">Loading timetable...</span>
+        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-cyan-500"></div>
+        <span className="ml-2 text-gray-400">Loading timetable...</span>
       </div>
     );
   }
@@ -171,22 +173,22 @@ export default function Timetable({ onConfigOpen }: TimetableProps) {
       {/* Header */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between mb-6 gap-4">
         <div>
-          <h1 className="text-2xl md:text-3xl font-bold text-gray-900 flex items-center gap-2">
-            <Calendar className="w-6 h-6 md:w-8 md:h-8 text-blue-600" />
+          <h1 className="text-2xl md:text-3xl font-bold text-white flex items-center gap-2">
+            <Calendar className="w-6 h-6 md:w-8 md:h-8 text-cyan-500" />
             Class Timetable
           </h1>
-          <p className="text-gray-600 mt-1">Manage your weekly class schedule (8 AM - 6 PM, Weekdays only)</p>
+          <p className="text-gray-400 mt-1">Manage your weekly class schedule (8 AM - 6 PM, Weekdays only)</p>
         </div>
         <div className="flex gap-2 flex-wrap">
           <Button onClick={() => addRequestToQueue('close_zoom_windows')} variant="destructive" className="flex items-center gap-2">
             <X className="w-4 h-4" />
             Queue: Close Zoom
           </Button>
-          <Button onClick={() => addRequestToQueue('join_current_class')} variant="default" className="flex items-center gap-2">
+          <Button onClick={() => addRequestToQueue('join_current_class')} variant="default" className="flex items-center gap-2 bg-cyan-600 hover:bg-cyan-700">
             <ExternalLink className="w-4 h-4" />
             Queue: Join Current Class
           </Button>
-          <Button onClick={() => onConfigOpen()} variant="outline" className="flex items-center gap-2">
+          <Button onClick={() => onConfigOpen()} variant="outline" className="flex items-center gap-2 border-gray-700 text-gray-300 hover:text-white hover:bg-gray-800">
             <Settings className="w-4 h-4" />
             Zoom Settings
           </Button>
@@ -198,30 +200,30 @@ export default function Timetable({ onConfigOpen }: TimetableProps) {
         {DAYS_OF_WEEK.map(day => {
           const dayClasses = classes.filter(cls => cls.day === day);
           return (
-            <div key={day} className="bg-white rounded-lg shadow-sm border border-gray-200 overflow-hidden">
-              <div className="bg-gradient-to-r from-blue-500 to-purple-600 text-white p-4">
+            <div key={day} className="bg-gray-900 rounded-lg shadow-sm border border-gray-800 overflow-hidden">
+              <div className="bg-gray-800 text-white p-4">
                 <h3 className="font-semibold text-lg">{day}</h3>
               </div>
               <div className="p-4 space-y-3">
                 {dayClasses.length > 0 ? (
                   dayClasses.map(cls => (
-                    <div key={`${cls.day}-${cls.time}`} className="flex items-center justify-between p-3 bg-gray-50 rounded-lg">
+                    <div key={`${cls.day}-${cls.time}`} className="flex items-center justify-between p-3 bg-gray-800 rounded-lg">
                       <div className="flex-1">
-                        <div className="flex items-center gap-2 text-sm font-medium text-gray-900">
-                          <Clock className="w-4 h-4 text-blue-600" />
+                        <div className="flex items-center gap-2 text-sm font-medium text-gray-300">
+                          <Clock className="w-4 h-4 text-cyan-500" />
                           {cls.time}
                         </div>
-                        <div className="text-gray-700 font-medium mt-1">{cls.subject}</div>
+                        <div className="text-white font-medium mt-1">{cls.subject}</div>
                         {cls.link && (
                           <a href={cls.link} target="_blank" rel="noopener noreferrer" 
-                             className="inline-flex items-center gap-1 text-blue-600 text-sm hover:underline mt-1">
+                             className="inline-flex items-center gap-1 text-cyan-400 text-sm hover:underline mt-1">
                             <ExternalLink className="w-3 h-3" />
                             Join Class
                           </a>
                         )}
                       </div>
                       <div className="flex gap-2">
-                        <Button size="sm" variant="outline" onClick={() => handleEditClass(cls.day as DayOfWeek, cls.time as TimeSlot)}>
+                        <Button size="sm" variant="outline" className="border-gray-700 hover:bg-gray-700" onClick={() => handleEditClass(cls.day as DayOfWeek, cls.time as TimeSlot)}>
                           <Edit className="w-3 h-3" />
                         </Button>
                         <Button size="sm" variant="destructive" onClick={() => handleDeleteClass(cls)}>
@@ -233,7 +235,7 @@ export default function Timetable({ onConfigOpen }: TimetableProps) {
                 ) : (
                   <div className="text-center py-6 text-gray-500">
                     <p>No classes scheduled</p>
-                    <Button size="sm" variant="outline" className="mt-2" onClick={() => handleEditClass(day as DayOfWeek, '09:00' as TimeSlot)}>
+                    <Button size="sm" variant="outline" className="mt-2 border-gray-700 hover:bg-gray-700" onClick={() => handleEditClass(day as DayOfWeek, '09:00' as TimeSlot)}>
                       <Plus className="w-4 h-4 mr-1" />
                       Add Class
                     </Button>
@@ -247,10 +249,10 @@ export default function Timetable({ onConfigOpen }: TimetableProps) {
 
       {/* Desktop View - Table Layout */}
       <div className="hidden lg:block">
-        <div className="bg-white rounded-lg shadow-sm border border-gray-200 overflow-hidden">
+        <div className="bg-gray-900 rounded-lg shadow-sm border border-gray-800 overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full">
-              <thead className="bg-gradient-to-r from-blue-500 to-purple-600 text-white">
+              <thead className="bg-gray-800 text-white">
                 <tr>
                   <th className="p-4 text-left font-semibold min-w-[120px]">Time</th>
                   {DAYS_OF_WEEK.map(day => (
@@ -260,10 +262,10 @@ export default function Timetable({ onConfigOpen }: TimetableProps) {
               </thead>
               <tbody>
                 {TIME_SLOTS.map((time) => (
-                  <tr key={time} className="border-b border-gray-100 hover:bg-gray-50">
-                    <td className="p-4 font-medium text-gray-700 bg-gray-50 border-r border-gray-200">
+                  <tr key={time} className="border-b border-gray-800 hover:bg-gray-800/50">
+                    <td className="p-4 font-medium text-gray-300 bg-gray-900 border-r border-gray-800">
                       <div className="flex items-center gap-2">
-                        <Clock className="w-4 h-4 text-blue-600" />
+                        <Clock className="w-4 h-4 text-cyan-500" />
                         {time}
                       </div>
                     </td>
@@ -272,17 +274,17 @@ export default function Timetable({ onConfigOpen }: TimetableProps) {
                       return (
                         <td key={`${day}-${time}`} className="p-2 relative group">
                           {classData ? (
-                            <div className="bg-gradient-to-br from-blue-50 to-purple-50 border border-blue-200 rounded-lg p-3 hover:shadow-md transition-shadow">
-                              <div className="font-medium text-gray-900 mb-1">{classData.subject}</div>
+                            <div className="bg-gray-800 border border-gray-700 rounded-lg p-3 hover:border-cyan-500/50 transition-all">
+                              <div className="font-medium text-white mb-1">{classData.subject}</div>
                               {classData.link && (
                                 <a href={classData.link} target="_blank" rel="noopener noreferrer" 
-                                   className="inline-flex items-center gap-1 text-blue-600 text-sm hover:underline">
+                                   className="inline-flex items-center gap-1 text-cyan-400 text-sm hover:underline">
                                   <ExternalLink className="w-3 h-3" />
                                   Join
                                 </a>
                               )}
                               <div className="flex gap-1 mt-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                                <Button size="sm" variant="outline" onClick={() => handleEditClass(day, time)}>
+                                <Button size="sm" variant="outline" className="border-gray-600 hover:bg-gray-700" onClick={() => handleEditClass(day, time)}>
                                   <Edit className="w-3 h-3" />
                                 </Button>
                                 <Button size="sm" variant="destructive" onClick={() => handleDeleteClass(classData)}>
@@ -293,7 +295,7 @@ export default function Timetable({ onConfigOpen }: TimetableProps) {
                           ) : (
                             <Button
                               variant="ghost"
-                              className="w-full h-full min-h-[60px] text-gray-400 hover:text-gray-600 hover:bg-blue-50 border-2 border-dashed border-transparent hover:border-blue-200 rounded-lg transition-all flex flex-col items-center justify-center gap-1"
+                              className="w-full h-full min-h-[60px] text-gray-500 hover:text-gray-300 hover:bg-gray-800 border-2 border-dashed border-transparent hover:border-gray-700 rounded-lg transition-all flex flex-col items-center justify-center gap-1"
                               onClick={() => handleEditClass(day, time)}
                             >
                               <Plus className="w-4 h-4" />
@@ -313,16 +315,17 @@ export default function Timetable({ onConfigOpen }: TimetableProps) {
 
       {/* Edit Modal */}
       {editingCell && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
-          <div className="bg-white rounded-lg shadow-xl w-full max-w-md">
+        <div className="fixed inset-0 bg-black bg-opacity-70 flex items-center justify-center p-4 z-50">
+          <div className="bg-gray-900 rounded-lg shadow-xl w-full max-w-md border border-gray-800">
             <div className="p-6">
               <div className="flex items-center justify-between mb-4">
-                <h3 className="text-lg font-semibold text-gray-900">
+                <h3 className="text-lg font-semibold text-white">
                   {getClassForSlot(editingCell.day, editingCell.time) ? 'Edit Class' : 'Add Class'}
                 </h3>
                 <Button
                   variant="ghost"
                   size="icon"
+                  className="text-gray-400 hover:text-white hover:bg-gray-800"
                   onClick={() => setEditingCell(null)}
                 >
                   <X className="w-4 h-4" />
@@ -331,28 +334,28 @@ export default function Timetable({ onConfigOpen }: TimetableProps) {
               
               <div className="space-y-4">
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                  <label className="block text-sm font-medium text-gray-300 mb-1">
                     Day & Time
                   </label>
-                  <div className="text-sm text-gray-600 bg-gray-50 p-2 rounded">
+                  <div className="text-sm text-gray-400 bg-gray-800 p-2 rounded">
                     {editingCell.day} at {editingCell.time}
                   </div>
                 </div>
 
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                  <label className="block text-sm font-medium text-gray-300 mb-1">
                     Subject
                   </label>
                   {allClassSubjects.length > 0 ? (
                     <Select value={formData.subject} onValueChange={(value) => setFormData({...formData, subject: value})}>
-                      <SelectTrigger>
+                      <SelectTrigger className="bg-gray-800 border-gray-700 text-white">
                         <SelectValue placeholder="Select or type a subject" />
                       </SelectTrigger>
-                      <SelectContent>
+                      <SelectContent className="bg-gray-800 border-gray-700">
                         {allClassSubjects.map(subject => (
-                          <SelectItem key={subject} value={subject}>{subject}</SelectItem>
+                          <SelectItem key={subject} value={subject} className="text-white hover:bg-gray-700">{subject}</SelectItem>
                         ))}
-                        <SelectItem value="custom">+ Add New Subject</SelectItem>
+                        <SelectItem value="custom" className="text-white hover:bg-gray-700">+ Add New Subject</SelectItem>
                       </SelectContent>
                     </Select>
                   ) : (
@@ -360,31 +363,34 @@ export default function Timetable({ onConfigOpen }: TimetableProps) {
                       value={formData.subject}
                       onChange={(e) => setFormData({...formData, subject: e.target.value})}
                       placeholder="Enter subject name"
+                      className="bg-gray-800 border-gray-700 text-white placeholder-gray-500"
                     />
                   )}
                 </div>
 
                 {formData.subject === 'custom' && (
                   <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">
+                    <label className="block text-sm font-medium text-gray-300 mb-1">
                       Custom Subject
                     </label>
                     <Input
                       value=""
                       onChange={(e) => setFormData({...formData, subject: e.target.value})}
                       placeholder="Enter custom subject name"
+                      className="bg-gray-800 border-gray-700 text-white placeholder-gray-500"
                     />
                   </div>
                 )}
 
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                  <label className="block text-sm font-medium text-gray-300 mb-1">
                     Zoom Link (optional)
                   </label>
                   <Input
                     value={formData.link}
                     onChange={(e) => setFormData({...formData, link: e.target.value})}
                     placeholder="Leave empty to use default link"
+                    className="bg-gray-800 border-gray-700 text-white placeholder-gray-500"
                   />
                   <p className="text-xs text-gray-500 mt-1">
                     If empty, the system will use the default link from config
@@ -392,7 +398,7 @@ export default function Timetable({ onConfigOpen }: TimetableProps) {
                 </div>
 
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                  <label className="block text-sm font-medium text-gray-300 mb-1">
                     Duration (minutes)
                   </label>
                   <Input
@@ -401,6 +407,7 @@ export default function Timetable({ onConfigOpen }: TimetableProps) {
                     onChange={(e) => setFormData({...formData, duration: parseInt(e.target.value) || 60})}
                     min="15"
                     max="180"
+                    className="bg-gray-800 border-gray-700 text-white"
                   />
                 </div>
               </div>
@@ -408,13 +415,14 @@ export default function Timetable({ onConfigOpen }: TimetableProps) {
               <div className="flex gap-3 mt-6">
                 <Button
                   onClick={handleSaveClass}
-                  className="flex-1"
+                  className="flex-1 bg-cyan-600 hover:bg-cyan-700"
                 >
                   <Save className="w-4 h-4 mr-2" />
                   Save Class
                 </Button>
                 <Button
                   variant="outline"
+                  className="border-gray-700 text-gray-300 hover:text-white hover:bg-gray-800"
                   onClick={() => setEditingCell(null)}
                 >
                   Cancel

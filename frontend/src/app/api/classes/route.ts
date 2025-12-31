@@ -1,10 +1,18 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getAllClasses, createClass, updateClass, deleteClass } from '@/lib/database';
+import { getAllClasses, getClassesByDeviceId, createClass, updateClass, deleteClass } from '@/lib/database';
 import { ClassSchedule } from '@/types/schedule';
 
-export async function GET() {
+export async function GET(request: NextRequest) {
   try {
-    const classes = await getAllClasses();
+    const { searchParams } = new URL(request.url);
+    const deviceId = searchParams.get('deviceId');
+    
+    let classes;
+    if (deviceId) {
+      classes = await getClassesByDeviceId(deviceId);
+    } else {
+      classes = await getAllClasses();
+    }
     return NextResponse.json(classes);
   } catch (error) {
     console.error('Error fetching classes:', error);
@@ -17,7 +25,7 @@ export async function GET() {
 
 export async function POST(request: NextRequest) {
   try {
-    const classData: Omit<ClassSchedule, '_id'> = await request.json();
+    const classData: Omit<ClassSchedule, '_id'> & { deviceId?: string } = await request.json();
     
     // Validate required fields
     if (!classData.day || !classData.time || !classData.subject) {

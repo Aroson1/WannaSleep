@@ -5,7 +5,7 @@ import { ObjectId } from 'mongodb';
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
-    const { requestType } = body;
+    const { requestType, deviceId } = body;
 
     if (!requestType) {
       return NextResponse.json({ error: 'Request type is required' }, { status: 400 });
@@ -19,6 +19,7 @@ export async function POST(request: NextRequest) {
     
     const result = await db.collection('request_queue').insertOne({
       requestType,
+      deviceId: deviceId || null,
       status: 'pending',
       createdAt: new Date(),
     });
@@ -35,12 +36,16 @@ export async function POST(request: NextRequest) {
   }
 }
 
-export async function GET() {
+export async function GET(request: NextRequest) {
   try {
+    const { searchParams } = new URL(request.url);
+    const deviceId = searchParams.get('deviceId');
+    
     const db = await getDatabase();
     
+    const query = deviceId ? { deviceId } : {};
     const requests = await db.collection('request_queue')
-      .find({})
+      .find(query)
       .sort({ createdAt: -1 })
       .limit(50)
       .toArray();

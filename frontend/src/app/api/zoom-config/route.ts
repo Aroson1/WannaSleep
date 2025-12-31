@@ -2,9 +2,12 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getZoomConfig, saveZoomConfig } from '@/lib/database';
 import { ZoomApiConfig } from '@/types/schedule';
 
-export async function GET() {
+export async function GET(request: NextRequest) {
   try {
-    const config = await getZoomConfig();
+    const { searchParams } = new URL(request.url);
+    const deviceId = searchParams.get('deviceId') || undefined;
+    
+    const config = await getZoomConfig(deviceId);
     return NextResponse.json(config);
   } catch (error) {
     console.error('Error fetching zoom config:', error);
@@ -17,10 +20,10 @@ export async function GET() {
 
 export async function POST(request: NextRequest) {
   try {
-    const configData: Omit<ZoomApiConfig, '_id'> = await request.json();
+    const configData: Omit<ZoomApiConfig, '_id'> & { deviceId?: string } = await request.json();
     
-    // Validate required fields
-    if (!configData.clientId || !configData.clientSecret || !configData.accountId) {
+    // Validate required fields if enabled
+    if (configData.enabled && (!configData.clientId || !configData.clientSecret || !configData.accountId)) {
       return NextResponse.json(
         { error: 'Missing required fields: clientId, clientSecret, accountId' },
         { status: 400 }

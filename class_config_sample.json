@@ -10,7 +10,7 @@
     {
       "day": "Monday",
       "time": "11:05",
-      "subject": "IEG311 Quantum",
+      "subject": "IEG311 LNS",
       "link": "",
       "is_enabled": true
     },
@@ -24,7 +24,7 @@
     {
       "day": "Monday",
       "time": "14:00",
-      "subject": "IEG311 Quantum",
+      "subject": "IEG311 LNS",
       "link": "",
       "is_enabled": true
     },
@@ -73,7 +73,7 @@
     {
       "day": "Wednesday",
       "time": "12:05",
-      "subject": "IEG311 Quantum",
+      "subject": "IEG311 LNS",
       "link": "",
       "is_enabled": true
     },
@@ -86,7 +86,7 @@
     },
     {
       "day": "Wednesday",
-      "time": "16:00",
+      "time": "15:00",
       "subject": "CSE312 DKJ",
       "link": "",
       "is_enabled": true
@@ -108,7 +108,7 @@
     {
       "day": "Thursday",
       "time": "11:05",
-      "subject": "IEG311 LAB Quantum (2 hrs)",
+      "subject": "IEG311 LAB LNS (2 hrs)",
       "link": "",
       "is_enabled": true
     },
@@ -155,8 +155,8 @@
       "is_enabled": true
     }
   ],
-  "default_link": "https://us06web.zoom.us/w/83877589701?tk=wLcx-h-3KbWI6uUy_IGyHYKKiT4EEgDdQLzQDaCDQJA.DQkAAAATh35yxRZvZnItelNqSlNKU1BaQ2thZVpWOTlnAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&pwd=MwNhhQOyXv9XQbLWeZSmKt1G1udN30.1",
-  "quantum_link": "https://us06web.zoom.us/w/82249110479?tk=3Gn94kaSxacbJr6tZDPVp8RBpaB_yrg1zZGx51_aE28.DQkAAAATJm3TzxZmSDNyVGhxTVRRRzlVZlVmUnBzdkdRAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&pwd=GSPvCP7g3QH7yd6LcMnkduh55dmNNb.1",
+  "default_link": "....",
+  "quantum_link": "....",
   "zoom_api": {
     "enabled": false,
     "client_id": "",

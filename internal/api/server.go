@@ -4,10 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
 	"net/http"
 	"os"
 	"time"
+
+	"zoom-scheduler/internal/logger"
 
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/mongo"
@@ -138,8 +139,10 @@ func (s *Server) StartServer(port string) {
 	http.HandleFunc("/api/zoom-config", s.handleZoomConfig)
 	http.HandleFunc("/api/zoom-tokens", s.handleZoomTokens)
 
-	log.Printf("Starting API server on port %s", port)
-	log.Fatal(http.ListenAndServe(":"+port, nil))
+	logger.Info("Starting API server on port %s", port)
+	if err := http.ListenAndServe(":"+port, nil); err != nil {
+		logger.Error("Server error: %v", err)
+	}
 }
 
 func (s *Server) handleClasses(w http.ResponseWriter, r *http.Request) {
@@ -160,7 +163,7 @@ func (s *Server) handleClasses(w http.ResponseWriter, r *http.Request) {
 
 	classes, err := s.GetClasses()
 	if err != nil {
-		log.Printf("Error getting classes: %v", err)
+		logger.Verbose("Error getting classes: %v", err)
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
 		return
 	}
@@ -186,7 +189,7 @@ func (s *Server) handleZoomConfig(w http.ResponseWriter, r *http.Request) {
 
 	config, err := s.GetZoomConfig()
 	if err != nil {
-		log.Printf("Error getting zoom config: %v", err)
+		logger.Verbose("Error getting zoom config: %v", err)
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
 		return
 	}
@@ -217,7 +220,7 @@ func (s *Server) handleZoomTokens(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := s.UpdateZoomTokens(tokens); err != nil {
-		log.Printf("Error updating zoom tokens: %v", err)
+		logger.Verbose("Error updating zoom tokens: %v", err)
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
 		return
 	}
